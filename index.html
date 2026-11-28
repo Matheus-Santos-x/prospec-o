@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProspectIQ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* papel #EEF1F4 · folha #FFF · tinta #141922 · grafite #5B6472 · linha #DCE1E8 · ação #2F5BEA
+   cor só onde significa algo: a etapa do funil */
+:root{--papel:#EEF1F4;--folha:#fff;--tinta:#141922;--graf:#5B6472;--claro:#8A93A1;--linha:#DCE1E8;--acao:#2F5BEA;--acao2:#E8EEFF;--alerta:#C2410C;
+  --fila:#8A93A1;--em_contato:#2F7FE0;--quente:#D98A0B;--dono:#169C5B;--reuniao:#7A4FD6;--fechado:#141922;--sem_interesse:#B77C86;--sem_resposta:#A7AFBA;--sem_whatsapp:#C9A2A8}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--papel);color:var(--tinta);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.h{font-family:"Bricolage Grotesque",sans-serif;letter-spacing:-.02em}
+.hidden{display:none!important}
+:focus-visible{outline:2px solid var(--acao);outline-offset:2px}
+a{color:var(--acao)}
+/* estrutura */
+.app{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}
+.lado{background:var(--tinta);color:#C9D0DA;display:flex;flex-direction:column;padding:16px 12px;position:sticky;top:0;height:100vh;z-index:30}
+.marca{display:flex;align-items:center;gap:10px;padding:6px 8px 20px}
+.marca i{width:30px;height:30px;border-radius:8px;background:var(--acao);display:grid;place-items:center;font:800 15px "Bricolage Grotesque",sans-serif;color:#fff;font-style:normal}
+.marca b{color:#fff;font:700 17px "Bricolage Grotesque",sans-serif}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:transparent;cursor:pointer;text-align:left;font-weight:500}
+.nav button:hover{background:rgba(255,255,255,.06);color:#fff}
+.nav button.on{background:rgba(255,255,255,.11);color:#fff}
+.nav .ic{width:20px;text-align:center}
+.nav .ct{margin-left:auto;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;background:#E5484D;color:#fff}
+.nav .sep{margin:14px 10px 6px;font-size:11px;color:#6B7584}
+.estado{margin-top:auto;display:flex;flex-direction:column;gap:7px;padding:10px;border-radius:10px;background:rgba(255,255,255,.05);font-size:12.5px}
+.estado div{display:flex;align-items:center;gap:8px}
+.pt{width:8px;height:8px;border-radius:50%;background:#6B7584;flex:none}.pt.ok{background:#3DD68C}.pt.mal{background:#F2555A}
+.sair{background:none;border:0;color:#8A93A1;cursor:pointer;text-align:left;padding:8px 10px 0;font-size:12.5px}
+main{padding:22px 26px 60px;max-width:1440px;width:100%}
+.topo{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+.topo h1{margin:0;font-size:28px;line-height:1.1}
+.topo p{margin:4px 0 0;color:var(--graf)}
+.topo .acoes{display:flex;gap:8px;flex-wrap:wrap}
+.bt{min-height:38px;padding:0 14px;border-radius:9px;border:1px solid var(--linha);background:var(--folha);cursor:pointer;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;color:var(--tinta);white-space:nowrap}
+.bt:hover{border-color:#C3CAD4}.bt:disabled{opacity:.5;cursor:default}
+.bt.pri{background:var(--acao);border-color:var(--acao);color:#fff}
+.bt.zap{background:#169C5B;border-color:#169C5B;color:#fff}
+.bt.pq{min-height:30px;padding:0 10px;font-size:12.5px}
+.bt.perigo{color:#B42318}
+.folha{background:var(--folha);border:1px solid var(--linha);border-radius:12px}
+.mut{color:var(--graf)}.peq{font-size:12.5px}
+.etq{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--graf);white-space:nowrap}
+.etq::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--c,var(--fila))}
+.ham{display:none}
+.campo{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--graf);font-weight:600}
+.campo input,.campo select,.campo textarea,.in{min-height:38px;border-radius:9px;border:1px solid var(--linha);padding:7px 10px;background:var(--folha);font-weight:400;color:var(--tinta);width:100%}
+textarea.in,.campo textarea{resize:vertical;min-height:76px;line-height:1.45}
+.aviso{margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#FFF8E8;border:1px solid #F1DFB3;color:#7A5A12;font-size:13px}
+.aviso.erro{background:#FEF0F0;border-color:#F5C2C2;color:#8A1C1C}
+.vazio{padding:28px;text-align:center;color:var(--graf)}
+/* login */
+.login{min-height:100vh;display:grid;place-items:center;padding:20px}
+.login form{width:min(360px,100%);padding:28px;display:flex;flex-direction:column;gap:14px}
+.login h1{margin:0;font-size:26px}
+/* hoje */
+.hoje{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px}
+.saud{grid-column:1/-1;padding:22px 24px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;background:var(--tinta);color:#fff;border:0}
+.saud h2{margin:0;font-size:24px}.saud p{margin:4px 0 0;color:#AEB6C2}
+.metr{display:flex;gap:30px;flex-wrap:wrap}
+.metr b{display:block;font:800 30px "Bricolage Grotesque",sans-serif;line-height:1}
+.metr span{font-size:12px;color:#AEB6C2}
+.bloco{padding:16px 18px}
+.bloco h3{margin:0 0 10px;font-size:16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.tar{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--linha)}
+.tar:first-of-type{border-top:0}
+.ck{width:20px;height:20px;border-radius:6px;border:1.5px solid #B9C1CC;background:#fff;cursor:pointer;padding:0}
+.ck:hover{border-color:var(--dono);background:#EAF7F0}
+.tar .abre{all:unset;cursor:pointer;display:block}
+.tar b{font-weight:600}.tar small{display:block;color:var(--graf);font-size:12.5px}
+.urg{color:var(--alerta);font-weight:700;font-size:12px;white-space:nowrap}
+.lf{display:grid;grid-template-columns:130px minmax(0,1fr) 40px;gap:10px;align-items:center;margin:7px 0;font-size:13px}
+.bar{height:10px;border-radius:3px;background:var(--papel);overflow:hidden}.bar i{display:block;height:100%;background:var(--c)}
+.lf b{text-align:right}
+.disp .dado{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:13px;border-bottom:1px dashed var(--linha)}
+.dado span{color:var(--graf)}.dado b{font-weight:600;text-align:right}
+.st{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700;background:var(--papel);color:var(--graf)}
+.st.on{background:#EAF7F0;color:var(--dono)}.st.off{background:#FEF0F0;color:#B42318}
+/* funil */
+.pipe-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.chip{padding:5px 11px;border-radius:99px;border:1px solid var(--linha);background:var(--folha);font-size:12.5px;font-weight:600;cursor:pointer}
+.chip.on{background:var(--tinta);border-color:var(--tinta);color:#fff}
+.busca{min-height:34px;border-radius:99px;border:1px solid var(--linha);padding:0 14px;width:240px;background:var(--folha)}
+.kan{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(236px,1fr);gap:12px;overflow-x:auto;padding-bottom:12px;align-items:start}
+.col{background:#E6EAEF;border-radius:12px;padding:8px;min-height:420px;transition:background .12s}
+.col.alvo{background:#D7DEF0}
+.col-cab{padding:6px 6px 8px;border-top:3px solid var(--c);border-radius:2px}
+.col-cab b{display:flex;justify-content:space-between;font-size:13.5px}.col-cab b span{color:var(--graf);font-weight:500}
+.card{background:var(--folha);border:1px solid var(--linha);border-radius:10px;padding:10px 11px;margin-top:8px;cursor:pointer;display:block;width:100%;text-align:left}
+.card:hover{border-color:#B9C1CC}.card.arr{opacity:.4}
+.card .t{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.card .t b{font-weight:600;line-height:1.3}
+.card small{display:block;color:var(--graf);font-size:12px}
+.card .rd{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:12px;color:var(--graf)}
+.card .dn{margin-top:7px;padding:5px 8px;border-radius:7px;background:#EAF7F0;font-size:12px}.card .dn b{color:var(--dono)}
+.card .al{color:var(--alerta);font-weight:600}
+.selo{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:5px;background:#EFE9FF;color:var(--reuniao);flex:none}
+.selo.p{background:#FFF1E6;color:var(--alerta)}
+.mais{display:block;width:100%;margin-top:8px;border:0;background:transparent;color:var(--graf);font-size:12.5px;cursor:pointer;padding:6px}
+/* ficha (gaveta) */
+.veu{position:fixed;inset:0;background:rgba(20,25,34,.32);z-index:40}
+.gaveta{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:var(--folha);z-index:41;display:flex;flex-direction:column;box-shadow:-12px 0 40px rgba(20,25,34,.14)}
+.g-cab{padding:16px 18px 12px;border-bottom:1px solid var(--linha);display:flex;gap:10px;align-items:flex-start}
+.g-cab .nome{font:700 20px "Bricolage Grotesque",sans-serif;border:0;padding:2px 4px;margin:-2px -4px;border-radius:6px;width:100%;background:transparent}
+.g-cab .nome:hover{background:var(--papel)}
+.fechar{border:0;background:var(--papel);width:34px;height:34px;border-radius:9px;cursor:pointer;font-size:18px;flex:none}
+.g-corpo{overflow:auto;padding:14px 18px 30px;display:flex;flex-direction:column;gap:14px;flex:1}
+.g-corpo>*{flex-shrink:0}
+.g-acoes{display:flex;gap:8px;flex-wrap:wrap}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sec{font-size:12px;font-weight:700;color:var(--claro);margin:4px 0 -4px}
+.dono-box{padding:10px 12px;border-radius:10px;background:#EAF7F0;border:1px solid #BFE6D1;display:flex;flex-direction:column;gap:8px}
+.ia-sw{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--papel);font-size:13px}
+.tg{width:42px;height:24px;border-radius:99px;background:#C3CAD4;position:relative;flex:none;border:0;cursor:pointer;padding:0}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.tg.on{background:var(--dono)}.tg.on::after{left:21px}
+.resumo-ia{padding:10px 12px;border-radius:10px;background:#F4F0FF;border:1px solid #DDD3FA;font-size:13px}
+.hist{display:flex;flex-direction:column;gap:7px;background:#F7F8FA;border:1px solid var(--linha);border-radius:12px;padding:12px;max-height:460px;overflow:auto}
+.b{max-width:84%;padding:7px 11px 5px;border-radius:12px;font-size:13.3px;white-space:pre-wrap;word-wrap:break-word}
+.b time{display:block;text-align:right;font-size:10.5px;color:var(--claro);margin-top:2px}
+.b.eles{align-self:flex-start;background:var(--folha);border:1px solid var(--linha);border-top-left-radius:4px}
+.b.nos{align-self:flex-end;background:#DCE7FF;border-top-right-radius:4px}
+.b.ia{align-self:flex-end;background:#EFE9FF;border-top-right-radius:4px}
+.b.err{background:#FEF0F0;border:1px solid #F5C2C2}
+.b .quem{font-size:11px;font-weight:700;color:var(--reuniao);display:block;margin-bottom:1px}
+.b.nos .quem{color:var(--acao)}
+.ev{align-self:center;font-size:12px;color:var(--graf);background:var(--folha);border:1px dashed var(--linha);border-radius:8px;padding:4px 10px;text-align:center}
+.dia{align-self:center;font-size:11.5px;color:var(--claro);margin:4px 0}
+/* campanhas */
+.camp{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:16px;align-items:start}
+.cp{padding:18px}
+.cp h3{margin:0 0 4px;font-size:17px}
+.liga{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.liga .ia-sw{background:var(--papel)}
+.prog{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 16px}
+.prog div{padding:10px 12px;border-radius:10px;background:var(--papel)}
+.prog b{display:block;font:800 22px "Bricolage Grotesque",sans-serif}.prog span{font-size:12px;color:var(--graf)}
+.toques{display:grid;gap:12px}
+.toque{padding:12px;border:1px solid var(--linha);border-radius:10px;background:#FBFCFD;display:flex;flex-direction:column;gap:6px}
+.toque .cab{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.toque .prev{font-size:12.5px;color:#2B323D;background:#fff;border:1px dashed var(--linha);border-radius:8px;padding:8px 10px;white-space:pre-wrap}
+.var{display:inline-block;padding:0 6px;border-radius:4px;background:var(--acao2);color:var(--acao);font-weight:600;font-size:12px;cursor:pointer;border:0}
+.regras{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dias{display:flex;gap:4px;flex-wrap:wrap}
+.dias button{width:38px;height:32px;border-radius:8px;border:1px solid var(--linha);background:#fff;cursor:pointer;font-size:12px;font-weight:600}
+.dias button.on{background:var(--tinta);border-color:var(--tinta);color:#fff}
+.drop{margin-top:10px;padding:18px;border:1.5px dashed #B9C1CC;border-radius:12px;text-align:center;background:#FBFCFD;cursor:pointer;display:block}
+.drop.sobre{border-color:var(--acao);background:var(--acao2)}
+.drop b{display:block}
+code{font:12px ui-monospace,Menlo,monospace;background:var(--papel);padding:6px 8px;border-radius:6px;display:block;margin-top:8px;text-align:left;color:var(--graf);white-space:pre;overflow:auto}
+/* buscar */
+.busca-f{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;padding:14px;margin-bottom:12px}
+.busca-f .campo{width:210px}
+.tabw{overflow:auto}
+.tab{width:100%;border-collapse:collapse;font-size:13px}
+.tab th{text-align:left;font-size:12px;color:var(--claro);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--linha);white-space:nowrap}
+.tab td{padding:9px 14px;border-bottom:1px solid var(--linha);vertical-align:top}
+.nota{font:800 16px "Bricolage Grotesque",sans-serif}
+.rodape{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
+/* whatsapp */
+.zap-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.qr{width:260px;height:260px;border-radius:12px;border:1px solid var(--linha);display:grid;place-items:center;background:#fff;margin:12px 0;overflow:hidden}
+.qr img{width:100%;height:100%;image-rendering:pixelated}
+.passos{margin:8px 0 0;padding-left:18px;color:var(--graf);font-size:13px}
+/* toast */
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--tinta);color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:90vw}
+.toast.erro{background:#8A1C1C}
+.modal{position:fixed;inset:0;display:grid;place-items:center;z-index:50;background:rgba(20,25,34,.35);padding:16px}
+.modal .folha{width:min(460px,100%);padding:20px;display:flex;flex-direction:column;gap:12px}
+.modal h3{margin:0}
+@media(max-width:1100px){.camp,.hoje,.zap-g{grid-template-columns:1fr}}
+@media(max-width:760px){.app{grid-template-columns:1fr}.lado{position:fixed;left:0;width:240px;transform:translateX(-100%);transition:transform .2s}.lado.aberto{transform:none}
+  .ham{display:inline-flex}main{padding:16px}.prog{grid-template-columns:1fr 1fr}.regras,.liga,.g2{grid-template-columns:1fr}.busca{width:100%}.topo h1{font-size:24px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="raiz"></div>
+<script>
+// =====================================================================
+// ProspectIQ · painel. Fala só com o backend (nenhuma chave aqui).
+// =====================================================================
+const API = "https://kds-prospect-api.dahead.easypanel.host"; // endereço do backend no EasyPanel
+
+const ETAPAS = [
+  ["fila", "Na fila"], ["em_contato", "Em contato"], ["quente", "Quente"], ["dono", "Contato do dono"],
+  ["reuniao", "Reunião"], ["fechado", "Fechado"], ["sem_interesse", "Sem interesse"],
+  ["sem_resposta", "Sem resposta"], ["sem_whatsapp", "Sem WhatsApp"],
+];
+const NOME_ETAPA = Object.fromEntries(ETAPAS);
+const PRINCIPAIS = ["fila", "em_contato", "quente", "dono", "reuniao", "fechado", "sem_interesse"];
+const S = { token: lsGet("piq_token"), tela: lsGet("piq_tela") || "hoje", resumo: null, leads: [], cfg: null, whats: null, filtro: "todos", q: "", encerrados: false, ficha: null, busca: [], buscaSel: new Set(), mostrar: {} };
+
+// ---------- utilidades ----------
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dig = (s) => String(s || "").replace(/\D/g, "");
+function normTel(s) { let d = dig(s); if (d.startsWith("00")) d = d.slice(2); if ((d.length === 12 || d.length === 13) && d.startsWith("55")) d = d.slice(2); if (d.length === 11 && d[0] === "0") d = d.slice(1); return d.length === 10 || d.length === 11 ? d : null; }
+const chave = (t) => (t ? t.slice(0, 2) + t.slice(-8) : "");
+const fmtTel = (t) => (!t ? "" : t.length === 11 ? `(${t.slice(0, 2)}) ${t.slice(2, 7)}-${t.slice(7)}` : t.length === 10 ? `(${t.slice(0, 2)}) ${t.slice(2, 6)}-${t.slice(6)}` : t);
+const zap = (tel, texto) => `https://wa.me/55${dig(tel)}${texto ? "?text=" + encodeURIComponent(texto) : ""}`;
+function quando(d) {
+  if (!d) return "";
+  const t = new Date(d), s = (Date.now() - t) / 1000;
+  if (s < 0) { const m = -s / 60; return m < 60 ? `em ${Math.ceil(m)} min` : m < 1440 ? `em ${Math.round(m / 60)} h` : t.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" }); }
+  if (s < 60) return "agora"; if (s < 3600) return `há ${Math.floor(s / 60)} min`; if (s < 86400) return `há ${Math.floor(s / 3600)} h`;
+  if (s < 172800) return "ontem"; return t.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+const hora = (d) => new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+function toast(msg, erro) {
+  const t = document.createElement("div"); t.className = "toast" + (erro ? " erro" : ""); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), erro ? 5000 : 2600);
+}
+async function api(caminho, opcoes = {}) {
+  const r = await fetch(API + caminho, { method: opcoes.method || "GET", headers: { "Content-Type": "application/json", Authorization: "Bearer " + S.token }, body: opcoes.body ? JSON.stringify(opcoes.body) : undefined });
+  if (r.status === 401 && caminho !== "/api/login") { sair(); throw new Error("Entre de novo"); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || "Erro " + r.status);
+  return d;
+}
+const tenta = (fn) => (...a) => Promise.resolve(fn(...a)).catch((e) => toast(e.message, true));
+
+// ---------- login ----------
+function telaLogin(erro) {
+  $("#raiz").innerHTML = `<div class="login"><form class="folha" id="flogin">
+    <div class="marca" style="padding:0"><i>P</i><b style="color:var(--tinta)">ProspectIQ</b></div>
+    <h1 class="h">Entrar</h1>
+    ${erro ? `<div class="aviso erro" style="margin:0">${esc(erro)}</div>` : ""}
+    <label class="campo">Senha<input type="password" id="senha" autocomplete="current-password" required autofocus></label>
+    <button class="bt pri" type="submit">Entrar</button></form></div>`;
+  $("#flogin").onsubmit = async (e) => {
+    e.preventDefault();
+    try { const d = await fetch(API + "/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ senha: $("#senha").value }) }).then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.erro || "Erro"); return j; });
+      S.token = d.token; lsSet("piq_token", d.token); iniciar();
+    } catch (er) { telaLogin(er.message === "Failed to fetch" ? "Não consegui falar com o backend. Ele está no ar?" : er.message); }
+  };
+}
+function sair() { S.token = null; lsSet("piq_token", null); telaLogin(); }
+
+// ---------- casca ----------
+const TELAS = [["hoje", "☀️", "Hoje"], ["funil", "▦", "Funil"], ["sep", "Prospecção"], ["campanhas", "🤖", "Campanhas da IA"], ["buscar", "🔍", "Buscar contatos"], ["sep", "Ajustes"], ["whatsapp", "📱", "WhatsApp"]];
+function casca() {
+  $("#raiz").innerHTML = `<div class="app"><aside class="lado" id="lado">
+    <div class="marca"><i>P</i><b>ProspectIQ</b></div>
+    <nav class="nav" id="nav">${TELAS.map((t) => t[0] === "sep" ? `<div class="sep">${t[1]}</div>` : `<button data-t="${t[0]}"><span class="ic">${t[1]}</span>${t[2]}${t[0] === "hoje" ? '<span class="ct hidden" id="ctHoje"></span>' : ""}</button>`).join("")}</nav>
+    <div class="estado" id="estado"></div>
+    <button class="sair" id="sair">Sair</button></aside><main id="tela"></main></div><div id="extra"></div>`;
+  $("#nav").onclick = (e) => { const b = e.target.closest("[data-t]"); if (b) ir(b.dataset.t); };
+  $("#sair").onclick = sair;
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-ham]")) $("#lado").classList.toggle("aberto"); else if (!e.target.closest("#lado")) $("#lado") && $("#lado").classList.remove("aberto"); });
+}
+function ir(t) { S.tela = t; lsSet("piq_tela", t); const ld = $("#lado"); if (ld) ld.classList.remove("aberto"); desenha(); scrollTo(0, 0); if (t === "whatsapp") carregaWhats(true); }
+function topo(titulo, sub, acoes = "") { return `<div class="topo"><div><button class="bt ham" data-ham aria-label="Menu">☰</button><h1 class="h">${titulo}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="acoes">${acoes}</div></div>`; }
+
+function desenhaEstado() {
+  const c = S.cfg, w = S.whats, el = $("#estado"); if (!el) return;
+  const conectado = w && w.estado === "open";
+  el.innerHTML = `<div><i class="pt ${conectado ? "ok" : w ? "mal" : ""}"></i>WhatsApp ${w ? (conectado ? "conectado" : "desconectado") : "…"}</div>
+    <div><i class="pt ${c && c.disparo_ligado ? "ok" : ""}"></i>Disparo ${c ? (c.disparo_ligado ? "ligado" : "desligado") : "…"}</div>
+    <div><i class="pt ${c && c.ia_ligada ? "ok" : ""}"></i>IA ${c ? (c.ia_ligada ? "respondendo" : "desligada") : "…"}</div>`;
+  const n = S.resumo ? S.resumo.tarefas.length : 0, ct = $("#ctHoje");
+  if (ct) { ct.textContent = n; ct.classList.toggle("hidden", !n); }
+}
+function desenha() {
+  document.querySelectorAll("#nav [data-t]").forEach((b) => b.classList.toggle("on", b.dataset.t === S.tela));
+  const f = { hoje: telaHoje, funil: telaFunil, campanhas: telaCampanhas, buscar: telaBuscar, whatsapp: telaWhats }[S.tela] || telaHoje;
+  f(); desenhaEstado();
+}
+
+// ---------- dados ----------
+async function carregaTudo() {
+  const [r, l] = await Promise.all([api("/api/resumo"), api("/api/leads")]);
+  S.resumo = r; S.cfg = r.config; S.whats = r.whats; S.leads = l;
+  if (S.ficha) { const n = S.leads.find((x) => x.id === S.ficha.id); if (n) S.ficha = { ...S.ficha, ...n }; }
+}
+async function carregaWhats(forcar) { try { S.whats = await api("/api/whatsapp" + (forcar ? "?forcar=1" : "")); desenhaEstado(); if (S.tela === "whatsapp") telaWhats(); } catch {} }
+async function recarrega() {
+  if (document.hidden || !S.token) return;
+  try { await carregaTudo(); } catch { return; }
+  const a = document.activeElement, digitando = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+  if (!digitando && !document.querySelector(".modal") && (S.tela === "hoje" || S.tela === "funil")) redesenha(); else desenhaEstado();
+  if (S.ficha) atualizaHist();
+}
+// redesenha sem perder a rolagem (da página e do funil)
+function redesenha() { const y = scrollY, k = $("#kan"), x = k ? k.scrollLeft : 0; desenha(); scrollTo(0, y); const k2 = $("#kan"); if (k2) k2.scrollLeft = x; }
+
+// =====================================================================
+// HOJE
+// =====================================================================
+function telaHoje() {
+  const r = S.resumo; if (!r) return;
+  const nomeDia = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  const h = new Date().getHours(), oi = h < 12 ? "Bom dia" : h < 18 ? "Boa tarde" : "Boa noite";
+  const pe = r.porEtapa, max = Math.max(1, ...PRINCIPAIS.map((k) => pe[k] || 0));
+  const c = r.config || {};
+  const frase = r.hoje.enviados || r.hoje.respostas
+    ? `Hoje saíram ${r.hoje.enviados} ${r.hoje.enviados === 1 ? "mensagem" : "mensagens"}, ${r.hoje.respostas} ${r.hoje.respostas === 1 ? "restaurante respondeu" : "restaurantes responderam"} e ${r.hoje.donos === 1 ? "veio 1 contato de dono" : `vieram ${r.hoje.donos} contatos de dono`}.`
+    : c.disparo_ligado ? "O disparo está ligado. As primeiras mensagens saem dentro do horário." : "O disparo está desligado. Ligue em Campanhas da IA quando a lista estiver pronta.";
+  const dentro = c.disparo_ligado && podeAgora(c, r.agora);
+  $("#tela").innerHTML = topo(nomeDia[0].toUpperCase() + nomeDia.slice(1), "O que precisa de você. O resto a IA está tocando.") + `
+  <div class="hoje">
+    <div class="folha saud"><div><h2 class="h">${oi}, Matheus.</h2><p>${frase}</p></div>
+      <div class="metr"><div><b>${r.hoje.enviados}</b><span>enviadas hoje</span></div><div><b>${r.hoje.respostas}</b><span>responderam</span></div><div><b>${r.hoje.donos}</b><span>donos hoje</span></div><div><b>${r.tarefas.length}</b><span>pedem você</span></div></div></div>
+    <div class="folha bloco"><h3 class="h">Para fazer <span class="mut peq" style="font-family:inherit">${r.tarefas.length ? "marque quando resolver" : ""}</span></h3>
+      ${r.tarefas.length ? r.tarefas.map((l) => {
+        const tel = l.dono_telefone || l.numero_wa || l.telefone;
+        return `<div class="tar"><button class="ck" title="Resolvido" data-feito="${l.id}"></button>
+        <button class="abre" data-abre="${l.id}"><b>${esc(l.motivo || (l.etapa === "dono" ? "Chamar o dono" : "Ver conversa"))} · ${esc(l.nome)}</b>
+        <small>${l.dono_nome || l.dono_telefone ? "👤 " + esc(l.dono_nome || "Dono") + " · " + fmtTel(l.dono_telefone) + " · " : ""}${esc(NOME_ETAPA[l.etapa])}${l.ultima_msg ? " · “" + esc(l.ultima_msg.slice(0, 70)) + "”" : ""}</small></button>
+        <span style="display:flex;gap:6px;align-items:center"><span class="urg">${quando(l.etapa_em && l.etapa === "dono" ? l.etapa_em : l.ultima_msg_em)}</span><a class="bt pq zap" target="_blank" rel="noopener" href="${zap(tel, msgPadrao(l))}">WhatsApp</a></span></div>`;
+      }).join("") : `<div class="vazio">Nada pendente. Quando a IA conseguir um dono ou precisar de você, aparece aqui.</div>`}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="folha bloco"><h3 class="h">Funil agora</h3>
+        ${PRINCIPAIS.map((k) => `<div class="lf" style="--c:var(--${k})"><span>${NOME_ETAPA[k]}</span><span class="bar"><i style="width:${Math.round(((pe[k] || 0) / max) * 100)}%"></i></span><b>${pe[k] || 0}</b></div>`).join("")}
+        <p class="mut peq" style="margin:10px 0 0">${(pe.sem_resposta || 0)} sem resposta · ${(pe.sem_whatsapp || 0)} sem WhatsApp</p></div>
+      <div class="folha bloco disp"><h3 class="h">Disparo <span class="st ${c.disparo_ligado ? "on" : "off"}">${c.disparo_ligado ? (dentro ? "rodando" : "fora do horário") : "desligado"}</span></h3>
+        <div class="dado"><span>Hoje</span><b>${r.hoje.enviados} de ${c.limite_dia}</b></div>
+        <div class="dado"><span>Na fila</span><b>${pe.fila || 0} restaurantes</b></div>
+        <div class="dado"><span>Esperando 2º/3º toque</span><b>${r.followups}</b></div>
+        <div class="dado"><span>Próximo envio</span><b>${c.disparo_ligado ? (dentro ? (c.proximo_disparo && new Date(c.proximo_disparo) > new Date() ? quando(c.proximo_disparo) : "em instantes") : `${diasTexto(c.dias_semana)} às ${c.hora_inicio}h`) : "—"}</b></div>
+        <button class="bt" style="width:100%;margin-top:12px" data-ir="campanhas">Ajustar campanha</button></div>
+    </div>
+  </div>`;
+  $("#tela").onclick = tenta(async (e) => {
+    const f = e.target.closest("[data-feito]"), a = e.target.closest("[data-abre]"), i = e.target.closest("[data-ir]");
+    if (f) { await api("/api/leads/" + f.dataset.feito, { method: "PATCH", body: { precisa_voce: false } }); toast("Feito ✓"); await carregaTudo(); desenha(); }
+    else if (a) abreFicha(a.dataset.abre);
+    else if (i) ir(i.dataset.ir);
+  });
+}
+function podeAgora(c, ag) {
+  if (!ag) return true;
+  return String(c.dias_semana).split(",").map(Number).includes(ag.dow) && ag.hora >= c.hora_inicio && ag.hora < c.hora_fim;
+}
+const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+function diasTexto(s) { const d = String(s || "").split(",").filter(Boolean).map(Number).sort(); if (d.join() === "1,2,3,4,5,6") return "seg a sáb"; if (d.join() === "1,2,3,4,5") return "seg a sex"; if (d.length === 7) return "todo dia"; return d.map((x) => DIAS[x]).join(", "); }
+function msgPadrao(l) {
+  if (l.dono_telefone && (l.dono_nome || l.etapa === "dono")) return `Oi${l.dono_nome ? ", " + l.dono_nome.split(" ")[0] : ""}! Tudo bem? Aqui é o Matheus, da Evorise. Sua equipe me passou seu contato. Estamos fazendo uma avaliação gratuita da operação de restaurantes da região: atendimento, pedidos, salão e caixa. Posso te mostrar em 15 minutos?`;
+  return "Oi! Aqui é o Matheus, da Evorise. ";
+}
+
+// =====================================================================
+// FUNIL
+// =====================================================================
+function leadsFiltrados() {
+  const q = S.q.trim().toLowerCase(), qd = dig(q);
+  return S.leads.filter((l) => {
+    if (S.filtro === "voce" && !l.precisa_voce) return false;
+    if (S.filtro.startsWith("c:") && (l.campanha || "") !== S.filtro.slice(2)) return false;
+    if (S.filtro.startsWith("d:") && (l.cidade || "") !== S.filtro.slice(2)) return false;
+    if (q && !((l.nome || "").toLowerCase().includes(q) || (l.cidade || "").toLowerCase().includes(q) || (l.dono_nome || "").toLowerCase().includes(q) || (qd.length >= 4 && ((l.telefone || "") + (l.dono_telefone || "")).includes(qd)))) return false;
+    return true;
+  });
+}
+function telaFunil() {
+  const camps = [...new Set(S.leads.map((l) => l.campanha).filter(Boolean))].slice(0, 8);
+  const cids = [...new Set(S.leads.map((l) => l.cidade).filter(Boolean))].slice(0, 6);
+  const cols = S.encerrados ? ETAPAS.map((e) => e[0]) : PRINCIPAIS;
+  const ls = leadsFiltrados();
+  $("#tela").innerHTML = topo("Funil", "A IA move os cards até “Contato do dono”. Dali em diante é com você. Arraste para mudar de etapa.", `<button class="bt pri" id="novo">+ Restaurante</button>`) + `
+  <div class="pipe-top">
+    <input class="busca" id="q" placeholder="Buscar nome, cidade, telefone" value="${esc(S.q)}">
+    <button class="chip ${S.filtro === "todos" ? "on" : ""}" data-f="todos">Todos</button>
+    <button class="chip ${S.filtro === "voce" ? "on" : ""}" data-f="voce">Precisa de você</button>
+    ${camps.map((c) => `<button class="chip ${S.filtro === "c:" + c ? "on" : ""}" data-f="c:${esc(c)}">${esc(c)}</button>`).join("")}
+    ${cids.map((c) => `<button class="chip ${S.filtro === "d:" + c ? "on" : ""}" data-f="d:${esc(c)}">📍 ${esc(c)}</button>`).join("")}
+    <button class="chip" id="enc" style="margin-left:auto">${S.encerrados ? "Esconder" : "Ver"} sem resposta / sem WhatsApp</button>
+  </div>
+  <div class="kan" id="kan">${cols.map((k) => {
+    const cs = ls.filter((l) => l.etapa === k), lim = S.mostrar[k] || 60;
+    return `<div class="col" data-col="${k}"><div class="col-cab" style="--c:var(--${k})"><b>${NOME_ETAPA[k]}<span>${cs.length}</span></b></div>
+      ${cs.slice(0, lim).map(card).join("")}${cs.length > lim ? `<button class="mais" data-mais="${k}">+ ${cs.length - lim} restaurantes</button>` : ""}
+      ${!cs.length ? `<div class="vazio peq" style="padding:18px 6px">${k === "fila" ? "Suba uma lista em Campanhas" : "—"}</div>` : ""}</div>`;
+  }).join("")}</div>`;
+  const qi = $("#q"); qi.oninput = () => { S.q = qi.value; clearTimeout(qi._t); qi._t = setTimeout(() => { const p = qi.selectionStart; telaFunil(); const n = $("#q"); n.focus(); n.setSelectionRange(p, p); }, 220); };
+  $("#tela").onclick = tenta(async (e) => {
+    const f = e.target.closest("[data-f]"), c = e.target.closest("[data-lead]"), m = e.target.closest("[data-mais]");
+    if (f) { S.filtro = f.dataset.f; telaFunil(); }
+    else if (c) abreFicha(c.dataset.lead);
+    else if (m) { S.mostrar[m.dataset.mais] = (S.mostrar[m.dataset.mais] || 60) + 200; telaFunil(); }
+    else if (e.target.id === "enc") { S.encerrados = !S.encerrados; telaFunil(); }
+    else if (e.target.id === "novo") novoLead();
+  });
+  arrastar();
+}
+function card(l) {
+  let linha = "";
+  if (l.etapa === "fila") linha = l.campanha ? esc(l.campanha) : "aguardando o 1º toque";
+  else if (l.etapa === "em_contato") linha = l.respondeu_em ? `<span class="al">respondeu ${quando(l.ultima_msg_em)}</span>` : `${l.toques}º toque · ${quando(l.ultimo_envio)}`;
+  else linha = quando(l.ultima_msg_em || l.etapa_em);
+  if (l.erro_envio && l.etapa !== "sem_whatsapp") linha = `<span class="al">erro no envio</span>`;
+  return `<div class="card" draggable="true" data-lead="${l.id}" role="button" tabindex="0">
+    <div class="t"><b>${esc(l.nome)}</b>${l.ia_pausada ? `<span class="selo p">IA pausada</span>` : l.precisa_voce ? `<span class="selo p">você</span>` : ""}</div>
+    <small>${esc(l.cidade || fmtTel(l.telefone) || "")}</small>
+    ${l.dono_nome || l.dono_telefone ? `<div class="dn">👤 <b>${esc(l.dono_nome || "Dono")}</b> · ${fmtTel(l.dono_telefone)}</div>` : ""}
+    <div class="rd"><span>${linha}</span>${l.origem === "entrada" ? `<span class="selo">chamou</span>` : ""}</div></div>`;
+}
+function arrastar() {
+  let id = null;
+  document.querySelectorAll("#kan .card").forEach((c) => {
+    c.ondragstart = (e) => { id = c.dataset.lead; c.classList.add("arr"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", id); };
+    c.ondragend = () => c.classList.remove("arr");
+    c.onkeydown = (e) => { if (e.key === "Enter") abreFicha(c.dataset.lead); };
+  });
+  document.querySelectorAll("#kan .col").forEach((col) => {
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add("alvo"); };
+    col.ondragleave = () => col.classList.remove("alvo");
+    col.ondrop = tenta(async (e) => {
+      e.preventDefault(); col.classList.remove("alvo");
+      const l = S.leads.find((x) => x.id === (id || e.dataTransfer.getData("text/plain"))); id = null;
+      if (!l || l.etapa === col.dataset.col) return;
+      await mudaEtapa(l, col.dataset.col);
+    });
+  });
+}
+async function mudaEtapa(l, etapa) {
+  if (etapa === "fila" && l.toques > 0 && !confirm("Voltar para a fila começa os 3 toques do zero para esse restaurante. Continuar?")) return false;
+  const antes = l.etapa; l.etapa = etapa; if (S.tela === "funil") redesenha();
+  try { const n = await api("/api/leads/" + l.id, { method: "PATCH", body: { etapa } }); Object.assign(l, n); toast(`${l.nome} → ${NOME_ETAPA[etapa]}`); }
+  catch (e) { l.etapa = antes; if (S.tela === "funil") redesenha(); throw e; }
+  return true;
+}
+function novoLead() {
+  modal(`<h3 class="h">Novo restaurante</h3>
+    <label class="campo">Nome<input id="n_nome" required></label>
+    <div class="g2"><label class="campo">WhatsApp (com DDD)<input id="n_tel" inputmode="tel" placeholder="14 99999-0000"></label><label class="campo">Cidade<input id="n_cid"></label></div>
+    <label class="campo">Etapa<select id="n_et">${ETAPAS.slice(0, 6).map((e) => `<option value="${e[0]}">${e[1]}</option>`).join("")}</select></label>
+    <p class="mut peq" style="margin:0">Na fila: o disparo manda o 1º toque sozinho. Outra etapa: fica só no funil.</p>`, "Adicionar", async () => {
+    const n = await api("/api/leads", { method: "POST", body: { nome: $("#n_nome").value, telefone: $("#n_tel").value, cidade: $("#n_cid").value, etapa: $("#n_et").value } });
+    S.leads.unshift({ ...n, ia_pausada: false }); toast("Adicionado"); telaFunil();
+  });
+}
+function modal(html, botao, acao) {
+  const m = document.createElement("div"); m.className = "modal";
+  m.innerHTML = `<form class="folha">${html}<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="bt" data-x>Cancelar</button><button class="bt pri">${botao}</button></div></form>`;
+  document.body.appendChild(m);
+  m.onclick = (e) => { if (e.target === m || e.target.closest("[data-x]")) m.remove(); };
+  $("form", m).onsubmit = async (e) => { e.preventDefault(); const b = $(".pri", m); b.disabled = true; try { await acao(); m.remove(); } catch (er) { toast(er.message, true); b.disabled = false; } };
+  const i = $("input,textarea", m); if (i) i.focus();
+}
+
+// =====================================================================
+// FICHA (gaveta com dados, dono, histórico e "Chamar no WhatsApp")
+// =====================================================================
+async function abreFicha(id) {
+  const l = S.leads.find((x) => x.id === id) || (S.resumo && S.resumo.tarefas.find((x) => x.id === id));
+  if (!l) return;
+  S.ficha = { ...l, msgs: null };
+  desenhaFicha();
+  atualizaHist();
+}
+function fechaFicha() { S.ficha = null; $("#extra").innerHTML = ""; }
+async function atualizaHist() {
+  if (!S.ficha) return;
+  try { S.ficha.msgs = await api(`/api/leads/${S.ficha.id}/mensagens`); const h = $("#hist"); if (h) { const fim = h.scrollTop + h.clientHeight >= h.scrollHeight - 30; h.innerHTML = histHTML(S.ficha.msgs); if (fim || !h._ok) { h.scrollTop = h.scrollHeight; h._ok = 1; } } } catch {}
+}
+function histHTML(ms) {
+  if (!ms) return `<div class="vazio peq">Carregando…</div>`;
+  if (!ms.length) return `<div class="vazio peq">Nenhuma mensagem ainda. O histórico aparece aqui quando o disparo ou a IA falarem com o restaurante.</div>`;
+  let dia = "";
+  return ms.map((m) => {
+    const d = new Date(m.criado_em).toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit" });
+    const sep = d !== dia ? ((dia = d), `<span class="dia">${d}</span>`) : "";
+    if (m.direcao === "evento") return sep + `<span class="ev">${esc(m.texto)} · ${hora(m.criado_em)}</span>`;
+    if (m.autor === "cliente") return sep + `<div class="b eles">${esc(m.texto)}<time>${hora(m.criado_em)}</time></div>`;
+    const quem = { disparo: "Disparo", ia: "IA", voce: "Você (celular)" }[m.autor] || m.autor;
+    return sep + `<div class="b ${m.autor === "voce" ? "nos" : "ia"}${m.erro ? " err" : ""}"><span class="quem">${quem}${m.erro ? " · não enviou: " + esc(m.erro) : ""}</span>${esc(m.texto)}<time>${hora(m.criado_em)}</time></div>`;
+  }).join("");
+}
+function desenhaFicha() {
+  const l = S.ficha; if (!l) return;
+  const tel = l.numero_wa || l.telefone;
+  const infoToque = l.etapa === "fila" ? "ainda não recebeu mensagem" : `${l.toques} de 3 toques${l.respondeu_em ? " · respondeu " + quando(l.respondeu_em) : l.proximo_envio && l.toques < 3 ? " · próximo " + quando(l.proximo_envio) : ""}`;
+  $("#extra").innerHTML = `<div class="veu" data-fecha></div><aside class="gaveta" role="dialog" aria-label="Ficha do restaurante">
+    <div class="g-cab"><div style="flex:1">
+      <input class="nome" data-c="nome" value="${esc(l.nome)}" aria-label="Nome">
+      <div class="mut peq">${esc(l.cidade || "")}${l.cidade ? " · " : ""}${fmtTel(l.telefone)}${l.campanha ? " · " + esc(l.campanha) : ""} · ${{ google: "veio do Google", planilha: "veio da planilha", manual: "adicionado à mão", entrada: "chamou a gente", antigo: "veio do ProspectIQ antigo" }[l.origem] || ""}</div></div>
+      <button class="fechar" data-fecha aria-label="Fechar">×</button></div>
+    <div class="g-corpo">
+      <div class="g-acoes">
+        ${tel ? `<a class="bt zap" target="_blank" rel="noopener" href="${zap(tel, msgPadrao({ ...l, dono_telefone: null }))}">Chamar no WhatsApp</a>` : ""}
+        <select class="in" data-c="etapa" style="width:auto;flex:1;min-width:170px;font-weight:600">${ETAPAS.map((e) => `<option value="${e[0]}" ${e[0] === l.etapa ? "selected" : ""}>● ${e[1]}</option>`).join("")}</select>
+      </div>
+      ${l.erro_envio ? `<div class="aviso erro" style="margin:0">Último envio falhou: ${esc(l.erro_envio)}</div>` : ""}
+      <div class="ia-sw"><span><b>IA nesta conversa</b><br><span class="mut peq">${l.ia_pausada ? "Pausada: só você responde (pelo celular)." : "A IA responde quando o restaurante escrever."}</span></span><button class="tg ${l.ia_pausada ? "" : "on"}" id="tgIA" aria-label="IA nesta conversa"></button></div>
+      ${l.precisa_voce ? `<div class="aviso" style="margin:0;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>🙋 ${esc(l.motivo || "Precisa de você")}</span><button class="bt pq" id="resolvido">Resolvido</button></div>` : ""}
+      <div class="sec">Dono / responsável</div>
+      <div class="dono-box"><div class="g2"><label class="campo">Nome<input data-c="dono_nome" value="${esc(l.dono_nome || "")}"></label><label class="campo">WhatsApp<input data-c="dono_telefone" inputmode="tel" value="${esc(fmtTel(l.dono_telefone) || "")}"></label></div>
+        ${l.dono_telefone ? `<a class="bt zap" target="_blank" rel="noopener" href="${zap(l.dono_telefone, msgPadrao(l))}">Chamar o dono no WhatsApp</a>` : ""}</div>
+      ${l.resumo_ia ? `<div class="resumo-ia"><b>🤖 O que a IA entendeu</b><br>${esc(l.resumo_ia)}</div>` : ""}
+      <div class="g2"><label class="campo">Próximo passo<input data-c="proximo_passo" value="${esc(l.proximo_passo || "")}" placeholder="Ex.: ligar terça 15h"></label>
+        <label class="campo">Responsável<input data-c="responsavel" value="${esc(l.responsavel || "")}" placeholder="Matheus / sócio" list="resps"></label></div>
+      <datalist id="resps"><option value="Matheus"><option value="Sócio"></datalist>
+      <label class="campo">Anotações (a IA lê isso)<textarea data-c="observacao" placeholder="Ex.: dono só atende depois das 15h. Usa iFood e WhatsApp.">${esc(l.observacao || "")}</textarea></label>
+      <div class="g2"><label class="campo">Cidade<input data-c="cidade" value="${esc(l.cidade || "")}"></label><label class="campo">Telefone do restaurante<input data-c="telefone" inputmode="tel" value="${esc(fmtTel(l.telefone))}"></label></div>
+      <div class="mut peq">Disparo: ${infoToque}${l.nota_google ? ` · Google ${String(l.nota_google).replace(".", ",")} ★ (${l.avaliacoes || 0})` : ""}</div>
+      <div class="sec">Histórico</div>
+      <div class="hist" id="hist">${histHTML(l.msgs)}</div>
+      <p class="mut peq" style="margin:-6px 0 0">Para conversar, use o botão do WhatsApp. O que você mandar pelo celular aparece aqui e pausa a IA nesta conversa.</p>
+      <button class="bt perigo" id="apagar" style="align-self:flex-start">Apagar restaurante</button>
+    </div></aside>`;
+  const g = $("#extra");
+  g.onclick = tenta(async (e) => {
+    if (e.target.closest("[data-fecha]")) return fechaFicha();
+    if (e.target.id === "tgIA") {
+      const pausada = !l.ia_pausada;
+      await api(`/api/leads/${l.id}/ia`, { method: "POST", body: { pausada } });
+      setLead(l.id, { ia_pausada: pausada }); toast(pausada ? "IA pausada nesta conversa" : "IA ligada nesta conversa"); desenhaFicha(); atualizaHist();
+    }
+    if (e.target.id === "resolvido") { await salva("precisa_voce", false); desenhaFicha(); }
+    if (e.target.id === "apagar" && confirm(`Apagar ${l.nome} e todo o histórico?`)) {
+      await api("/api/leads/" + l.id, { method: "DELETE" }); S.leads = S.leads.filter((x) => x.id !== l.id); fechaFicha(); toast("Apagado"); desenha();
+    }
+  });
+  g.querySelectorAll("[data-c]").forEach((el) => {
+    el.onchange = tenta(async () => {
+      const c = el.dataset.c;
+      if (c === "etapa") { const lead = S.leads.find((x) => x.id === l.id) || l; if (await mudaEtapa(lead, el.value)) { S.ficha = { ...S.ficha, ...lead }; desenhaFicha(); atualizaHist(); } else el.value = l.etapa; return; }
+      await salva(c, el.value);
+      if (c === "dono_telefone" || c === "telefone") desenhaFicha();
+    });
+  });
+  document.onkeydown = (e) => { if (e.key === "Escape" && S.ficha && !document.querySelector(".modal")) fechaFicha(); };
+}
+function setLead(id, patch) { const x = S.leads.find((y) => y.id === id); if (x) Object.assign(x, patch); if (S.ficha && S.ficha.id === id) Object.assign(S.ficha, patch); }
+async function salva(campo, valor) {
+  const n = await api("/api/leads/" + S.ficha.id, { method: "PATCH", body: { [campo]: valor } });
+  setLead(S.ficha.id, n); toast("Salvo");
+  if (campo === "precisa_voce" && S.resumo) S.resumo.tarefas = S.resumo.tarefas.filter((t) => t.id !== S.ficha.id);
+  if (S.tela === "funil" || S.tela === "hoje") redesenha();
+}
+
+// =====================================================================
+// CAMPANHAS (disparo, regras, toques, subir lista)
+// =====================================================================
+function telaCampanhas() {
+  const c = S.cfg; if (!c) return;
+  const r = S.resumo, pe = r.porEtapa;
+  const antigo = (() => { try { const p = JSON.parse(lsGet("pipeline_v1") || "null"); return Array.isArray(p) && p.length ? p : null; } catch { return null; } })();
+  $("#tela").innerHTML = topo("Campanhas da IA", "Cada lista que você sobe entra na fila. O disparo manda os toques, a IA conversa e entrega no funil quem passar o contato do dono.") + `
+  <div class="camp">
+    <div class="folha cp">
+      <h3 class="h">Disparo e IA</h3>
+      <div class="liga">
+        <div class="ia-sw"><span><b>Disparo</b><br><span class="mut peq">manda os toques da fila</span></span><button class="tg ${c.disparo_ligado ? "on" : ""}" data-tg="disparo_ligado" aria-label="Disparo"></button></div>
+        <div class="ia-sw"><span><b>IA respondendo</b><br><span class="mut peq">responde quem escrever</span></span><button class="tg ${c.ia_ligada ? "on" : ""}" data-tg="ia_ligada" aria-label="IA"></button></div>
+      </div>
+      <div class="prog"><div><b>${r.hoje.enviados}<small class="mut" style="font-size:13px"> / ${c.limite_dia}</small></b><span>enviadas hoje</span></div><div><b>${pe.fila || 0}</b><span>na fila</span></div><div><b>${(pe.em_contato || 0) + (pe.quente || 0)}</b><span>conversando</span></div><div><b style="color:var(--dono)">${pe.dono || 0}</b><span>donos</span></div></div>
+      <h3 class="h" style="font-size:15px;margin-bottom:8px">Sequência de mensagens</h3>
+      <p class="mut peq" style="margin:0 0 10px">Clique numa variável para colocar no texto. <b>{a|b}</b> sorteia uma das opções, para nenhum restaurante receber o texto idêntico. Deixe o 2º ou o 3º vazio para mandar menos toques.</p>
+      <div class="toques">${[1, 2, 3].map((n) => `<div class="toque"><div class="cab"><b>${n}º toque</b><span class="mut">${n === 1 ? "primeira mensagem" : `${c.dias_entre_toques * (n - 1)} dia${c.dias_entre_toques * (n - 1) > 1 ? "s" : ""} depois, se não responder`}</span></div>
+        <textarea class="in" data-toque="${n}" rows="4">${esc(c["toque" + n] || "")}</textarea>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="var" data-var="${n}" data-v="{saudacao}">{saudacao}</button><button class="var" data-var="${n}" data-v="{restaurante}">{restaurante}</button><button class="var" data-var="${n}" data-v="{cidade}">{cidade}</button></div>
+        <div class="prev" id="prev${n}"></div></div>`).join("")}</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="bt pri" id="salvaToques">Salvar mensagens</button></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="folha cp"><h3 class="h">Regras de envio</h3>
+        <div class="regras" style="margin-top:10px">
+          <label class="campo">Por dia (máx.)<input type="number" min="0" max="300" class="rg" data-k="limite_dia" value="${c.limite_dia}"></label>
+          <label class="campo">Dias entre toques<input type="number" min="1" max="30" class="rg" data-k="dias_entre_toques" value="${c.dias_entre_toques}"></label>
+          <label class="campo">Começa às (h)<input type="number" min="0" max="23" class="rg" data-k="hora_inicio" value="${c.hora_inicio}"></label>
+          <label class="campo">Para às (h)<input type="number" min="1" max="24" class="rg" data-k="hora_fim" value="${c.hora_fim}"></label>
+          <label class="campo">Espera mínima (s)<input type="number" min="20" class="rg" data-k="intervalo_min" value="${c.intervalo_min}"></label>
+          <label class="campo">Espera máxima (s)<input type="number" min="20" class="rg" data-k="intervalo_max" value="${c.intervalo_max}"></label>
+        </div>
+        <div class="campo" style="margin-top:10px">Dias da semana<div class="dias" id="dias">${DIAS.map((d, i) => `<button type="button" data-d="${i}" class="${String(c.dias_semana).split(",").includes(String(i)) ? "on" : ""}">${d}</button>`).join("")}</div></div>
+        <div class="ia-sw" style="margin-top:12px"><span><b>Resumo às 8h no seu WhatsApp</b><br><span class="mut peq">vai para o AVISO_NUMERO do .env</span></span><button class="tg ${c.resumo_diario ? "on" : ""}" data-tg="resumo_diario" aria-label="Resumo diário"></button></div>
+        <button class="bt" style="width:100%;margin-top:12px" id="salvaRegras">Salvar regras</button>
+        <p class="mut peq" style="margin:10px 0 0">Número novo de WhatsApp: comece com 20 por dia e espera de 1 a 3 min. Suba aos poucos.</p></div>
+      <div class="folha cp"><h3 class="h">Subir lista</h3>
+        <label class="campo" style="margin-top:8px">Nome da campanha<input id="campNome" placeholder="Ex.: Lençóis · dezembro" value="${esc(lsGet("piq_camp") || "")}"></label>
+        <label class="drop" id="drop"><input type="file" id="arq" accept=".csv,.txt" hidden><b>Solte o .csv aqui</b><span class="mut peq">ou clique para escolher</span><code>nome;telefone;cidade\nPizzaria Bella;14999990000;Lençóis Paulista</code></label>
+        <p class="mut peq" style="margin:8px 0 0">Telefones repetidos ou que já estão no funil são pulados. Números sem WhatsApp vão para “Sem WhatsApp” na hora do envio.</p>
+        ${antigo ? `<button class="bt" style="width:100%;margin-top:12px" id="migra">Trazer ${antigo.length} do ProspectIQ antigo</button>` : ""}</div>
+    </div>
+  </div>`;
+  const prev = () => [1, 2, 3].forEach((n) => { const t = $(`[data-toque="${n}"]`).value; $("#prev" + n).textContent = t ? "Exemplo: " + exemplo(t) : "(não envia)"; });
+  prev();
+  $("#tela").oninput = (e) => { if (e.target.dataset.toque) prev(); };
+  $("#tela").onclick = tenta(async (e) => {
+    const tg = e.target.closest("[data-tg]"), v = e.target.closest("[data-var]"), d = e.target.closest("[data-d]");
+    if (tg) {
+      const k = tg.dataset.tg, val = !c[k];
+      if (k === "disparo_ligado" && val && !(S.whats && S.whats.estado === "open") && !confirm("O WhatsApp não aparece como conectado. Ligar o disparo mesmo assim?")) return;
+      S.cfg = await api("/api/config", { method: "PATCH", body: { [k]: val } }); S.resumo.config = S.cfg;
+      toast({ disparo_ligado: val ? "Disparo ligado" : "Disparo desligado", ia_ligada: val ? "IA respondendo" : "IA desligada: ninguém recebe resposta automática", resumo_diario: val ? "Resumo diário ligado" : "Resumo diário desligado" }[k]);
+      telaCampanhas(); desenhaEstado();
+    }
+    if (v) { const ta = $(`[data-toque="${v.dataset.var}"]`), p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + v.dataset.v + ta.value.slice(ta.selectionEnd ?? p); ta.focus(); ta.selectionStart = ta.selectionEnd = p + v.dataset.v.length; prev(); }
+    if (d) d.classList.toggle("on");
+    if (e.target.id === "salvaToques") { S.cfg = await api("/api/config", { method: "PATCH", body: { toque1: $('[data-toque="1"]').value, toque2: $('[data-toque="2"]').value, toque3: $('[data-toque="3"]').value } }); S.resumo.config = S.cfg; toast("Mensagens salvas"); }
+    if (e.target.id === "salvaRegras") {
+      const b = {}; document.querySelectorAll(".rg").forEach((i) => (b[i.dataset.k] = Number(i.value)));
+      b.dias_semana = [...document.querySelectorAll("#dias .on")].map((x) => x.dataset.d).join(",");
+      if (!b.dias_semana) throw new Error("Escolha pelo menos um dia");
+      S.cfg = await api("/api/config", { method: "PATCH", body: b }); S.resumo.config = S.cfg; toast("Regras salvas"); telaCampanhas();
+    }
+    if (e.target.id === "migra") await migraAntigo(antigo);
+  });
+  const drop = $("#drop"), arq = $("#arq");
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("sobre"); };
+  drop.ondragleave = () => drop.classList.remove("sobre");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("sobre"); if (e.dataTransfer.files[0]) lerCsv(e.dataTransfer.files[0]); };
+  arq.onchange = () => { if (arq.files[0]) lerCsv(arq.files[0]); arq.value = ""; };
+}
+function exemplo(t) {
+  const h = new Date().getHours();
+  let s = t.replace(/\{\s*sauda[cç][aã]o\s*\}/gi, h < 12 ? "bom dia" : h < 18 ? "boa tarde" : "boa noite").replace(/\{\s*restaurante\s*\}/gi, "Pizzaria Bella Massa").replace(/\{\s*cidade\s*\}/gi, "Lençóis Paulista");
+  for (let i = 0; i < 5; i++) s = s.replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => g.split("|")[0]);
+  return s;
+}
+function parseCsv(texto) {
+  texto = texto.replace(/^﻿/, "");
+  const sep = (texto.split("\n")[0].match(/;/g) || []).length >= (texto.split("\n")[0].match(/,/g) || []).length ? ";" : texto.includes("\t") ? "\t" : ",";
+  const linhas = []; let cel = "", lin = [], q = false;
+  for (let i = 0; i < texto.length; i++) {
+    const ch = texto[i];
+    if (q) { if (ch === '"' && texto[i + 1] === '"') { cel += '"'; i++; } else if (ch === '"') q = false; else cel += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { lin.push(cel); cel = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && texto[i + 1] === "\n") i++; lin.push(cel); linhas.push(lin); lin = []; cel = ""; }
+    else cel += ch;
+  }
+  if (cel || lin.length) { lin.push(cel); linhas.push(lin); }
+  return linhas.map((l) => l.map((c) => c.trim())).filter((l) => l.some(Boolean));
+}
+async function lerCsv(f) {
+  const texto = await f.text();
+  const ls = parseCsv(texto);
+  if (!ls.length) return toast("Arquivo vazio", true);
+  const sem = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const cab = ls[0].map(sem);
+  const acha = (...ns) => cab.findIndex((c) => ns.some((n) => c.includes(n)));
+  let iNome = acha("nome", "restaurante", "name", "empresa", "estabelecimento"), iTel = acha("telefone", "fone", "celular", "whats", "phone", "contato", "numero");
+  let iCid = acha("cidade", "city", "municipio"), iEnd = acha("endereco", "address", "rua");
+  let dados = ls.slice(1);
+  if (iTel < 0) { // sem cabeçalho: nome;telefone;cidade
+    dados = ls; iNome = 0; iTel = 1; iCid = 2; iEnd = -1;
+    if (!normTel(ls[0][1]) && normTel(ls[0][0])) { iTel = 0; iNome = 1; }
+  }
+  const itens = dados.map((l) => ({ nome: iNome >= 0 ? l[iNome] : "", telefone: l[iTel], cidade: iCid >= 0 ? l[iCid] : "", endereco: iEnd >= 0 ? l[iEnd] : "" }));
+  const validos = itens.filter((i) => normTel(i.telefone));
+  const camp = $("#campNome").value.trim(); lsSet("piq_camp", camp);
+  modal(`<h3 class="h">Subir ${validos.length} restaurantes?</h3>
+    <p class="mut" style="margin:0">${f.name} · ${itens.length} linhas · ${itens.length - validos.length} sem telefone válido${camp ? ` · campanha “${esc(camp)}”` : ""}</p>
+    <div class="hist" style="max-height:200px;background:#fff">${validos.slice(0, 6).map((i) => `<div class="peq"><b>${esc(i.nome || "Sem nome")}</b> · ${fmtTel(normTel(i.telefone))} · ${esc(i.cidade || "")}</div>`).join("")}${validos.length > 6 ? `<div class="mut peq">… e mais ${validos.length - 6}</div>` : ""}</div>`, "Subir para a fila", async () => {
+    const r = await api("/api/leads/importar", { method: "POST", body: { campanha: camp, origem: "planilha", itens } });
+    toast(`${r.inseridos} na fila · ${r.repetidos} repetidos${r.invalidos.length ? " · " + r.invalidos.length + " inválidos" : ""}`);
+    await carregaTudo(); desenha();
+  });
+}
+async function migraAntigo(p) {
+  const mapa = { none: "fila", called: "em_contato", followup: "quente", meeting: "reuniao", closed: "fechado", finished: "sem_interesse" };
+  const itens = p.map((x) => ({ nome: x.name, telefone: x.phone, cidade: x.city, endereco: x.address, categoria: x.category, nota_google: x.rating, avaliacoes: x.reviewCount, place_id: x.id, observacao: x.obs || "", etapa: mapa[x.status] || "fila" }));
+  if (!confirm(`Trazer ${itens.length} restaurantes do ProspectIQ antigo? Quem estava "Não contatado" entra na fila do disparo.`)) return;
+  const r = await api("/api/leads/importar", { method: "POST", body: { origem: "antigo", campanha: "ProspectIQ antigo", itens } });
+  toast(`${r.inseridos} trazidos · ${r.repetidos} já estavam · ${r.invalidos.length} sem telefone`);
+  await carregaTudo(); desenha();
+}
+
+// =====================================================================
+// BUSCAR CONTATOS (Google Maps)
+// =====================================================================
+function movimento(n) { return n >= 300 ? ["A", "var(--dono)"] : n >= 100 ? ["B", "#6E9F1F"] : n >= 30 ? ["C", "var(--quente)"] : ["D", "var(--sem_interesse)"]; }
+function telaBuscar() {
+  const noFunil = new Set(S.leads.map((l) => chave(l.telefone)));
+  const res = S.busca;
+  const sel = [...S.buscaSel].filter((i) => res[i]);
+  $("#tela").innerHTML = topo("Buscar contatos", "Procure no Google Maps e mande os melhores para a fila do disparo.") + `
+  <form class="folha busca-f" id="fb">
+    <label class="campo">Tipo<input id="b_tipo" value="${esc(lsGet("piq_btipo") || "restaurante")}" required></label>
+    <label class="campo">Cidade<input id="b_cid" value="${esc(lsGet("piq_bcid") || "Lençóis Paulista, SP")}" required></label>
+    <label class="campo" style="width:150px">Mín. de avaliações<input id="b_min" type="number" min="0" value="${esc(lsGet("piq_bmin") || "20")}"></label>
+    <button class="bt pri" id="bBusca">Buscar</button>
+  </form>
+  ${res.length ? `<div class="folha tabw"><table class="tab"><thead><tr><th><input type="checkbox" id="todos" aria-label="Marcar todos"></th><th>Restaurante</th><th>Google</th><th>Movimento</th><th>Telefone</th><th></th></tr></thead><tbody>
+    ${res.map((p, i) => { const t = normTel(p.tel), ja = t && noFunil.has(chave(t)), m = movimento(p.av);
+      return `<tr><td><input type="checkbox" data-i="${i}" ${S.buscaSel.has(i) ? "checked" : ""} ${!t || ja ? "disabled" : ""}></td>
+      <td><b>${esc(p.nome)}</b><br><span class="mut peq">${esc(p.end)}</span></td>
+      <td style="white-space:nowrap">${p.nota ? String(p.nota).replace(".", ",") + " ★" : "—"} · ${p.av}</td>
+      <td><span class="nota" style="color:${m[1]}" title="pelo número de avaliações">${m[0]}</span></td>
+      <td style="white-space:nowrap">${t ? fmtTel(t) + (t.length === 10 && !/^[6-9]/.test(t.slice(2)) ? ' <span class="mut peq">fixo</span>' : "") : '<span class="mut">sem telefone</span>'}</td>
+      <td>${ja ? '<span class="etq" style="--c:var(--dono)">já no funil</span>' : ""}</td></tr>`; }).join("")}</tbody></table></div>
+    <div class="rodape"><span class="mut peq">Fixo também pode ter WhatsApp Business: o sistema confere antes de mandar.</span>
+      <input class="in" id="b_camp" style="width:220px" placeholder="Nome da campanha" value="${esc(lsGet("piq_camp") || "")}">
+      <button class="bt pri" id="bManda" ${sel.length ? "" : "disabled"}>Mandar ${sel.length} para a fila</button></div>` : `<div class="folha vazio">Busque um tipo de comércio e uma cidade. Ex.: “pizzaria” em “Bauru, SP”.</div>`}`;
+  $("#fb").onsubmit = tenta(async (e) => {
+    e.preventDefault();
+    const tipo = $("#b_tipo").value.trim(), cid = $("#b_cid").value.trim(), min = Number($("#b_min").value) || 0;
+    lsSet("piq_btipo", tipo); lsSet("piq_bcid", cid); lsSet("piq_bmin", String(min));
+    const b = $("#bBusca"); b.disabled = true; b.textContent = "Buscando…";
+    try {
+      let tok = null, todos = [], pag = 0;
+      do {
+        const d = await api("/api/places/search", { method: "POST", body: { textQuery: `${tipo} em ${cid}`, pageToken: tok } });
+        todos = todos.concat((d.places || []).filter((p) => p.businessStatus !== "CLOSED_PERMANENTLY"));
+        tok = d.nextPageToken; pag++;
+        b.textContent = `Buscando… ${todos.length}`;
+        if (tok) await new Promise((r) => setTimeout(r, 1200));
+      } while (tok && pag < 3);
+      const cidade = cid.split(",")[0].trim();
+      S.busca = todos.map((p) => ({ nome: (p.displayName && p.displayName.text) || "Sem nome", end: p.formattedAddress || "", tel: p.nationalPhoneNumber || p.internationalPhoneNumber || "", nota: p.rating || 0, av: p.userRatingCount || 0, id: p.id, cidade, tipo }))
+        .filter((p) => p.av >= min).sort((a, b) => b.av - a.av);
+      const nf = new Set(S.leads.map((l) => chave(l.telefone)));
+      S.buscaSel = new Set(S.busca.map((p, i) => [p, i]).filter(([p]) => { const t = normTel(p.tel); return t && !nf.has(chave(t)); }).map(([, i]) => i));
+      if (!S.busca.length) toast("Nada encontrado com esse mínimo de avaliações");
+      telaBuscar();
+    } finally { const bb = $("#bBusca"); if (bb) { bb.disabled = false; bb.textContent = "Buscar"; } }
+  });
+  $("#tela").onchange = (e) => {
+    if (e.target.id === "todos") { document.querySelectorAll("[data-i]:not(:disabled)").forEach((c) => { c.checked = e.target.checked; e.target.checked ? S.buscaSel.add(+c.dataset.i) : S.buscaSel.delete(+c.dataset.i); }); }
+    else if (e.target.dataset.i) e.target.checked ? S.buscaSel.add(+e.target.dataset.i) : S.buscaSel.delete(+e.target.dataset.i);
+    const n = [...S.buscaSel].length, bm = $("#bManda"); if (bm) { bm.disabled = !n; bm.textContent = `Mandar ${n} para a fila`; }
+  };
+  const bm = $("#bManda");
+  if (bm) bm.onclick = tenta(async () => {
+    const camp = $("#b_camp").value.trim(); lsSet("piq_camp", camp);
+    const itens = [...S.buscaSel].map((i) => S.busca[i]).filter(Boolean).map((p) => ({ nome: p.nome, telefone: p.tel, cidade: p.cidade, endereco: p.end, categoria: p.tipo, nota_google: p.nota, avaliacoes: p.av, place_id: p.id }));
+    const r = await api("/api/leads/importar", { method: "POST", body: { origem: "google", campanha: camp, itens } });
+    toast(`${r.inseridos} na fila${r.repetidos ? " · " + r.repetidos + " já estavam" : ""}`);
+    S.buscaSel = new Set(); await carregaTudo(); telaBuscar();
+  });
+}
+
+// =====================================================================
+// WHATSAPP (Evolution)
+// =====================================================================
+function telaWhats() {
+  const w = S.whats || {};
+  const ok = w.estado === "open";
+  $("#tela").innerHTML = topo("WhatsApp", "O número que faz o disparo e onde a IA responde. Ideal: um chip só para prospecção.") + `
+  <div class="zap-g">
+    <div class="folha cp"><h3 class="h">Conexão</h3>
+      ${!w.configurado ? `<div class="aviso erro" style="margin:10px 0">Falta EVOLUTION_URL, EVOLUTION_KEY ou EVOLUTION_INSTANCIA no .env do backend.</div>` : ""}
+      <div class="disp" style="margin-top:8px">
+        <div class="dado"><span>Instância</span><b>${esc(w.instancia || "—")}</b></div>
+        <div class="dado"><span>Situação</span><b style="color:${ok ? "var(--dono)" : "#B42318"}">${ok ? "● conectado" : w.estado === "connecting" ? "● conectando" : "● desconectado"}</b></div>
+        <div class="dado"><span>Número</span><b>${w.numero ? fmtTel(w.numero) : "—"}</b></div>
+        ${w.nome ? `<div class="dado"><span>Nome no WhatsApp</span><b>${esc(w.nome)}</b></div>` : ""}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+        <button class="bt" id="wAtualiza">Atualizar</button>
+        ${!ok && w.configurado ? `<button class="bt pri" id="wQr">Conectar (QR Code)</button>` : ""}
+        ${ok ? `<button class="bt" id="wTeste">Mandar teste para mim</button>` : ""}
+      </div>
+      <div id="qrBox"></div></div>
+    <div class="folha cp"><h3 class="h">Cuidados com o número</h3>
+      <ul class="passos">
+        <li>Chip novo: aqueça uns dias conversando normal antes de ligar o disparo.</li>
+        <li>Comece com 20 por dia e espera de 1 a 3 minutos entre mensagens.</li>
+        <li>Se responder pelo celular, a IA para naquela conversa sozinha.</li>
+        <li>O número de avisos (AVISO_NUMERO) tem que ser o seu pessoal, sem IA nele, senão as duas IAs conversam entre si.</li>
+      </ul></div>
+  </div>`;
+  $("#tela").onclick = tenta(async (e) => {
+    if (e.target.id === "wAtualiza") { await carregaWhats(true); toast("Atualizado"); }
+    if (e.target.id === "wTeste") { const r = await api("/api/whatsapp/teste", { method: "POST" }); toast("Teste enviado para " + r.para); }
+    if (e.target.id === "wQr") {
+      const r = await api("/api/whatsapp/qr");
+      $("#qrBox").innerHTML = r.base64 ? `<div class="qr"><img alt="QR Code do WhatsApp" src="${esc(r.base64)}"></div><p class="mut peq">No celular: WhatsApp → Aparelhos conectados → Conectar aparelho. O QR vale por uns 40 segundos.${r.pairingCode ? ` Ou use o código <b>${esc(r.pairingCode)}</b>.` : ""}</p>` : `<p class="mut peq">A Evolution não devolveu QR. Talvez já esteja conectado: clique em Atualizar.</p>`;
+      let n = 0; const t = setInterval(async () => { n++; await carregaWhats(true); if ((S.whats && S.whats.estado === "open") || n > 20 || S.tela !== "whatsapp") clearInterval(t); }, 4000);
+    }
+  });
+}
+
+// ---------- início ----------
+async function iniciar() {
+  if (!S.token) return telaLogin();
+  casca();
+  $("#tela").innerHTML = `<div class="vazio">Carregando…</div>`;
+  try { await carregaTudo(); desenha(); }
+  catch (e) { if (S.token) $("#tela").innerHTML = `<div class="aviso erro">Não consegui carregar: ${esc(e.message)}. <a href="#" onclick="location.reload()">Tentar de novo</a></div>`; }
+}
+setInterval(recarrega, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) recarrega(); });
+iniciar();
+</script>
+</body>
+</html>
