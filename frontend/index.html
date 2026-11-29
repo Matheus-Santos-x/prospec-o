@@ -594,8 +594,11 @@ function telaCampanhas() {
     if (tg) {
       const k = tg.dataset.tg, val = !c[k];
       if (k === "disparo_ligado" && val && !(S.whats && S.whats.estado === "open") && !confirm("O WhatsApp não aparece como conectado. Ligar o disparo mesmo assim?")) return;
-      S.cfg = await api("/api/config", { method: "PATCH", body: { [k]: val } }); S.resumo.config = S.cfg;
-      toast({ disparo_ligado: val ? "Disparo ligado" : "Disparo desligado", ia_ligada: val ? "IA respondendo" : "IA desligada: ninguém recebe resposta automática", resumo_diario: val ? "Resumo diário ligado" : "Resumo diário desligado" }[k]);
+      const corpo = { [k]: val };
+      const paraJunto = k === "ia_ligada" && !val && c.disparo_ligado && confirm("A IA vai parar de responder. Quer parar o disparo também?\n\nOK = para os dois\nCancelar = o disparo continua e as respostas caem em \"Para fazer\"");
+      if (paraJunto) corpo.disparo_ligado = false;
+      S.cfg = await api("/api/config", { method: "PATCH", body: corpo }); S.resumo.config = S.cfg;
+      toast(paraJunto ? "IA e disparo parados" : { disparo_ligado: val ? "Disparo ligado" : "Disparo desligado", ia_ligada: val ? "IA respondendo" : "IA desligada: as respostas caem em Para fazer", resumo_diario: val ? "Resumo diário ligado" : "Resumo diário desligado" }[k]);
       telaCampanhas(); desenhaEstado();
     }
     if (v) { const ta = $(`[data-toque="${v.dataset.var}"]`), p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + v.dataset.v + ta.value.slice(ta.selectionEnd ?? p); ta.focus(); ta.selectionStart = ta.selectionEnd = p + v.dataset.v.length; prev(); }
