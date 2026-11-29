@@ -180,6 +180,7 @@ async function enviaTexto(numero, texto) {
     let d = null;
     try { d = t ? JSON.parse(t) : null; } catch { d = t; }
     if (Array.isArray(d)) d = d[0];
+    if (d && d.data && d.data.key) d = d.data; // o node da Evolution no n8n devolve { success, data: { key } }
     if (!r.ok) return { ok: false, fora: true, erro: `n8n respondeu ${r.status}${r.status === 404 ? ": o workflow de envio está desativado ou a URL está errada" : r.status === 403 || r.status === 401 ? ": a credencial x-n8n-key do webhook não bate com a N8N_KEY" : ""}` };
     if (d && d.key && d.key.id) return { ok: true, id: d.key.id, jid: d.key.remoteJid || null };
     const e = d && (d.error || d.message || d.response) ;
