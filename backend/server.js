@@ -105,7 +105,7 @@ async function sbRaw(method, path, body, prefer) {
   try { data = t ? JSON.parse(t) : null; } catch { data = t; }
   if (!r.ok) {
     const e = new Error("Banco: " + ((data && (data.message || data.msg)) || r.status));
-    e.status = 502; e.detalhe = data;
+    e.status = 500; e.detalhe = data;
     throw e;
   }
   return { data, headers: r.headers };
@@ -406,7 +406,7 @@ app.post("/api/envio/teste", painel, rota(async (req, res) => {
   urlCache.em = 0;
   for (const n of ns) {
     const r = await enviaTexto(n, "✅ Teste do ProspectIQ: o envio pelo n8n está funcionando.");
-    if (!r.ok) return res.status(502).json({ erro: `${fmtTel(n)}: ${r.erro}` });
+    if (!r.ok) return res.status(400).json({ erro: `${fmtTel(n)}: ${r.erro}` });
   }
   res.json({ ok: true, para: ns.map(fmtTel).join(" e ") });
 }));
@@ -424,7 +424,7 @@ app.post("/api/places/search", painel, rota(async (req, res) => {
     body: JSON.stringify({ textQuery: String(b.textQuery || "").slice(0, 200), languageCode: "pt-BR", regionCode: "BR", maxResultCount: 20, ...(b.pageToken ? { pageToken: String(b.pageToken) } : {}) }),
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) return res.status(502).json({ erro: (d.error && d.error.message) || "Erro no Google" });
+  if (!r.ok) return res.status(400).json({ erro: (d.error && d.error.message) || "Erro no Google" });
   res.json(d);
 }));
 app.get("/api/places/photo", painel, rota(async (req, res) => {
