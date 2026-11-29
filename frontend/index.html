@@ -146,6 +146,8 @@ textarea.in,.campo textarea{resize:vertical;min-height:76px;line-height:1.45}
 .toques{display:grid;gap:12px}
 .toque{padding:12px;border:1px solid var(--linha);border-radius:10px;background:#FBFCFD;display:flex;flex-direction:column;gap:6px}
 .toque .cab{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.in.mini{width:64px;min-height:30px;padding:3px 8px;display:inline-block;text-align:center}
+.toque .cab{align-items:center;flex-wrap:wrap}
 .toque .prev{font-size:12.5px;color:#2B323D;background:#fff;border:1px dashed var(--linha);border-radius:8px;padding:8px 10px;white-space:pre-wrap}
 .var{display:inline-block;padding:0 6px;border-radius:4px;background:var(--acao2);color:var(--acao);font-weight:600;font-size:12px;cursor:pointer;border:0}
 .regras{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -188,7 +190,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--papel);padding:6px 
 // =====================================================================
 // ProspectIQ · painel. Fala só com o backend (nenhuma chave aqui).
 // =====================================================================
-const API = "https://help-back-prospect.dahead.easypanel.host/"; // endereço do backend no EasyPanel
+const API = "https://help-backend-prospect.dahead.easypanel.host"; // endereço do backend no EasyPanel
 
 const ETAPAS = [
   ["fila", "Na fila"], ["em_contato", "Em contato"], ["quente", "Quente"], ["dono", "Contato do dono"],
@@ -197,7 +199,7 @@ const ETAPAS = [
 ];
 const NOME_ETAPA = Object.fromEntries(ETAPAS);
 const PRINCIPAIS = ["fila", "em_contato", "quente", "dono", "reuniao", "fechado", "sem_interesse"];
-const S = { token: lsGet("piq_token"), tela: lsGet("piq_tela") || "hoje", resumo: null, leads: [], cfg: null, whats: null, filtro: "todos", q: "", encerrados: false, ficha: null, busca: [], buscaSel: new Set(), mostrar: {} };
+const S = { token: lsGet("piq_token"), tela: lsGet("piq_tela") || "hoje", resumo: null, leads: [], cfg: null, filtro: "todos", q: "", encerrados: false, ficha: null, busca: [], buscaSel: new Set(), mostrar: {} };
 
 // ---------- utilidades ----------
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -248,7 +250,7 @@ function telaLogin(erro) {
 function sair() { S.token = null; lsSet("piq_token", null); telaLogin(); }
 
 // ---------- casca ----------
-const TELAS = [["hoje", "☀️", "Hoje"], ["funil", "▦", "Funil"], ["sep", "Prospecção"], ["campanhas", "🤖", "Campanhas da IA"], ["buscar", "🔍", "Buscar contatos"], ["sep", "Ajustes"], ["whatsapp", "📱", "WhatsApp"]];
+const TELAS = [["hoje", "☀️", "Hoje"], ["funil", "▦", "Funil"], ["sep", "Prospecção"], ["campanhas", "🤖", "Campanhas da IA"], ["buscar", "🔍", "Buscar contatos"], ["sep", "Ajustes"], ["envio", "🔗", "Webhook IA"]];
 function casca() {
   $("#raiz").innerHTML = `<div class="app"><aside class="lado" id="lado">
     <div class="marca"><i>P</i><b>ProspectIQ</b></div>
@@ -259,13 +261,13 @@ function casca() {
   $("#sair").onclick = sair;
   document.addEventListener("click", (e) => { if (e.target.closest("[data-ham]")) $("#lado").classList.toggle("aberto"); else if (!e.target.closest("#lado")) $("#lado") && $("#lado").classList.remove("aberto"); });
 }
-function ir(t) { S.tela = t; lsSet("piq_tela", t); const ld = $("#lado"); if (ld) ld.classList.remove("aberto"); desenha(); scrollTo(0, 0); if (t === "whatsapp") carregaWhats(true); }
+function ir(t) { S.tela = t; lsSet("piq_tela", t); const ld = $("#lado"); if (ld) ld.classList.remove("aberto"); desenha(); scrollTo(0, 0); }
 function topo(titulo, sub, acoes = "") { return `<div class="topo"><div><button class="bt ham" data-ham aria-label="Menu">☰</button><h1 class="h">${titulo}</h1>${sub ? `<p>${sub}</p>` : ""}</div><div class="acoes">${acoes}</div></div>`; }
 
 function desenhaEstado() {
-  const c = S.cfg, w = S.whats, el = $("#estado"); if (!el) return;
-  const conectado = w && w.estado === "open";
-  el.innerHTML = `<div><i class="pt ${conectado ? "ok" : w ? "mal" : ""}"></i>WhatsApp ${w ? (conectado ? "conectado" : "desconectado") : "…"}</div>
+  const c = S.cfg, el = $("#estado"); if (!el) return;
+  const conectado = !!(c && c.webhook_envio);
+  el.innerHTML = `<div><i class="pt ${conectado ? "ok" : c ? "mal" : ""}"></i>${c ? (conectado ? "Webhook de envio ok" : "Sem webhook de envio") : "…"}</div>
     <div><i class="pt ${c && c.disparo_ligado ? "ok" : ""}"></i>Disparo ${c ? (c.disparo_ligado ? "ligado" : "desligado") : "…"}</div>
     <div><i class="pt ${c && c.ia_ligada ? "ok" : ""}"></i>IA ${c ? (c.ia_ligada ? "respondendo" : "desligada") : "…"}</div>`;
   const n = S.resumo ? S.resumo.tarefas.length : 0, ct = $("#ctHoje");
@@ -273,17 +275,16 @@ function desenhaEstado() {
 }
 function desenha() {
   document.querySelectorAll("#nav [data-t]").forEach((b) => b.classList.toggle("on", b.dataset.t === S.tela));
-  const f = { hoje: telaHoje, funil: telaFunil, campanhas: telaCampanhas, buscar: telaBuscar, whatsapp: telaWhats }[S.tela] || telaHoje;
+  const f = { hoje: telaHoje, funil: telaFunil, campanhas: telaCampanhas, buscar: telaBuscar, envio: telaEnvio }[S.tela] || telaHoje;
   f(); desenhaEstado();
 }
 
 // ---------- dados ----------
 async function carregaTudo() {
   const [r, l] = await Promise.all([api("/api/resumo"), api("/api/leads")]);
-  S.resumo = r; S.cfg = r.config; S.whats = r.whats; S.leads = l;
+  S.resumo = r; S.cfg = r.config; S.leads = l;
   if (S.ficha) { const n = S.leads.find((x) => x.id === S.ficha.id); if (n) S.ficha = { ...S.ficha, ...n }; }
 }
-async function carregaWhats(forcar) { try { S.whats = await api("/api/whatsapp" + (forcar ? "?forcar=1" : "")); desenhaEstado(); if (S.tela === "whatsapp") telaWhats(); } catch {} }
 async function recarrega() {
   if (document.hidden || !S.token) return;
   try { await carregaTudo(); } catch { return; }
@@ -558,18 +559,23 @@ function telaCampanhas() {
       </div>
       <div class="prog"><div><b>${r.hoje.enviados}<small class="mut" style="font-size:13px"> / ${c.limite_dia}</small></b><span>enviadas hoje</span></div><div><b>${pe.fila || 0}</b><span>na fila</span></div><div><b>${(pe.em_contato || 0) + (pe.quente || 0)}</b><span>conversando</span></div><div><b style="color:var(--dono)">${pe.dono || 0}</b><span>donos</span></div></div>
       <h3 class="h" style="font-size:15px;margin-bottom:8px">Sequência de mensagens</h3>
-      <p class="mut peq" style="margin:0 0 10px">Clique numa variável para colocar no texto. <b>{a|b}</b> sorteia uma das opções, para nenhum restaurante receber o texto idêntico. Deixe o 2º ou o 3º vazio para mandar menos toques.</p>
-      <div class="toques">${[1, 2, 3].map((n) => `<div class="toque"><div class="cab"><b>${n}º toque</b><span class="mut">${n === 1 ? "primeira mensagem" : `${c.dias_entre_toques * (n - 1)} dia${c.dias_entre_toques * (n - 1) > 1 ? "s" : ""} depois, se não responder`}</span></div>
-        <textarea class="in" data-toque="${n}" rows="4">${esc(c["toque" + n] || "")}</textarea>
-        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="var" data-var="${n}" data-v="{saudacao}">{saudacao}</button><button class="var" data-var="${n}" data-v="{restaurante}">{restaurante}</button><button class="var" data-var="${n}" data-v="{cidade}">{cidade}</button></div>
-        <div class="prev" id="prev${n}"></div></div>`).join("")}</div>
-      <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="bt pri" id="salvaToques">Salvar mensagens</button></div>
+      <p class="mut peq" style="margin:0 0 10px">Os toques param assim que o restaurante responde. Clique numa variável para colocar no texto. <b>{a|b}</b> sorteia uma das opções, para nenhum restaurante receber o texto idêntico.</p>
+      <div class="toques">${SEQ.map((q, i) => {
+        const cad = cadenciaDe(c);
+        const quando = q.k === "1" ? "primeira mensagem"
+          : q.k === "semanal" ? `depois do 5º, a cada 7 dias, até <input type="number" class="in mini" min="0" max="104" id="maxSem" value="${c.max_semanais ?? 8}"> vezes <span class="mut">(0 = até responder)</span>`
+          : q.k === "retomada" ? `quem respondeu e ficou <input type="number" class="in mini" min="1" max="30" id="retDias" value="${c.retomada_dias || 2}"> dias sem conversar. Depois, 1 vez por semana`
+          : `<input type="number" class="in mini" min="1" max="60" data-cad="${Number(q.k) - 2}" value="${cad[Number(q.k) - 2]}"> dia(s) depois do anterior, se não responder`;
+        return `<div class="toque"><div class="cab"><b>${q.t}</b><span class="mut">${quando}</span></div>
+        <textarea class="in" data-toque="${q.k}" rows="3">${esc(c[q.campo] || "")}</textarea>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="var" data-var="${q.k}" data-v="{saudacao}">{saudacao}</button><button class="var" data-var="${q.k}" data-v="{restaurante}">{restaurante}</button><button class="var" data-var="${q.k}" data-v="{cidade}">{cidade}</button></div>
+        <div class="prev" id="prev${q.k}"></div></div>`; }).join("")}</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="bt pri" id="salvaToques">Salvar sequência</button></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:16px">
       <div class="folha cp"><h3 class="h">Regras de envio</h3>
         <div class="regras" style="margin-top:10px">
           <label class="campo">Por dia (máx.)<input type="number" min="0" max="300" class="rg" data-k="limite_dia" value="${c.limite_dia}"></label>
-          <label class="campo">Dias entre toques<input type="number" min="1" max="30" class="rg" data-k="dias_entre_toques" value="${c.dias_entre_toques}"></label>
           <label class="campo">Começa às (h)<input type="number" min="0" max="23" class="rg" data-k="hora_inicio" value="${c.hora_inicio}"></label>
           <label class="campo">Para às (h)<input type="number" min="1" max="24" class="rg" data-k="hora_fim" value="${c.hora_fim}"></label>
           <label class="campo">Espera mínima (s)<input type="number" min="20" class="rg" data-k="intervalo_min" value="${c.intervalo_min}"></label>
@@ -586,14 +592,14 @@ function telaCampanhas() {
         ${antigo ? `<button class="bt" style="width:100%;margin-top:12px" id="migra">Trazer ${antigo.length} do ProspectIQ antigo</button>` : ""}</div>
     </div>
   </div>`;
-  const prev = () => [1, 2, 3].forEach((n) => { const t = $(`[data-toque="${n}"]`).value; $("#prev" + n).textContent = t ? "Exemplo: " + exemplo(t) : "(não envia)"; });
+  const prev = () => SEQ.forEach((q) => { const t = $(`[data-toque="${q.k}"]`).value; $("#prev" + q.k).textContent = t ? "Exemplo: " + exemplo(t) : q.k === "retomada" ? "(não chama de novo quem respondeu)" : Number(q.k) > 1 ? "(vazio: pula para a mensagem semanal)" : "(sem o 1º toque o disparo não sai)"; });
   prev();
   $("#tela").oninput = (e) => { if (e.target.dataset.toque) prev(); };
   $("#tela").onclick = tenta(async (e) => {
     const tg = e.target.closest("[data-tg]"), v = e.target.closest("[data-var]"), d = e.target.closest("[data-d]");
     if (tg) {
       const k = tg.dataset.tg, val = !c[k];
-      if (k === "disparo_ligado" && val && !(S.whats && S.whats.estado === "open") && !confirm("O WhatsApp não aparece como conectado. Ligar o disparo mesmo assim?")) return;
+      if (k === "disparo_ligado" && val && !c.webhook_envio) { toast("Cole o webhook de envio na tela Webhook IA antes de ligar o disparo", true); return; }
       const corpo = { [k]: val };
       const paraJunto = k === "ia_ligada" && !val && c.disparo_ligado && confirm("A IA vai parar de responder. Quer parar o disparo também?\n\nOK = para os dois\nCancelar = o disparo continua e as respostas caem em \"Para fazer\"");
       if (paraJunto) corpo.disparo_ligado = false;
@@ -603,7 +609,12 @@ function telaCampanhas() {
     }
     if (v) { const ta = $(`[data-toque="${v.dataset.var}"]`), p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + v.dataset.v + ta.value.slice(ta.selectionEnd ?? p); ta.focus(); ta.selectionStart = ta.selectionEnd = p + v.dataset.v.length; prev(); }
     if (d) d.classList.toggle("on");
-    if (e.target.id === "salvaToques") { S.cfg = await api("/api/config", { method: "PATCH", body: { toque1: $('[data-toque="1"]').value, toque2: $('[data-toque="2"]').value, toque3: $('[data-toque="3"]').value } }); S.resumo.config = S.cfg; toast("Mensagens salvas"); }
+    if (e.target.id === "salvaToques") {
+      const b = {}; SEQ.forEach((q) => (b[q.campo] = $(`[data-toque="${q.k}"]`).value));
+      b.cadencia = [...document.querySelectorAll("[data-cad]")].sort((x, y) => x.dataset.cad - y.dataset.cad).map((x) => x.value).join(",");
+      b.max_semanais = Number($("#maxSem").value); b.retomada_dias = Number($("#retDias").value);
+      S.cfg = await api("/api/config", { method: "PATCH", body: b }); S.resumo.config = S.cfg; toast("Sequência salva");
+    }
     if (e.target.id === "salvaRegras") {
       const b = {}; document.querySelectorAll(".rg").forEach((i) => (b[i.dataset.k] = Number(i.value)));
       b.dias_semana = [...document.querySelectorAll("#dias .on")].map((x) => x.dataset.d).join(",");
@@ -618,6 +629,12 @@ function telaCampanhas() {
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("sobre"); if (e.dataTransfer.files[0]) lerCsv(e.dataTransfer.files[0]); };
   arq.onchange = () => { if (arq.files[0]) lerCsv(arq.files[0]); arq.value = ""; };
 }
+const SEQ = [
+  { k: "1", t: "1º toque", campo: "toque1" }, { k: "2", t: "2º toque", campo: "toque2" }, { k: "3", t: "3º toque", campo: "toque3" },
+  { k: "4", t: "4º toque", campo: "toque4" }, { k: "5", t: "5º toque", campo: "toque5" },
+  { k: "semanal", t: "Semanal", campo: "toque_semanal" }, { k: "retomada", t: "Retomada (respondeu e sumiu)", campo: "toque_retomada" },
+];
+function cadenciaDe(c) { const x = String(c.cadencia || "1,2,3,7").split(",").map(Number); return x.length === 4 ? x : [1, 2, 3, 7]; }
 function exemplo(t) {
   const h = new Date().getHours();
   let s = t.replace(/\{\s*sauda[cç][aã]o\s*\}/gi, h < 12 ? "bom dia" : h < 18 ? "boa tarde" : "boa noite").replace(/\{\s*restaurante\s*\}/gi, "Pizzaria Bella Massa").replace(/\{\s*cidade\s*\}/gi, "Lençóis Paulista");
@@ -696,7 +713,7 @@ function telaBuscar() {
       <td><span class="nota" style="color:${m[1]}" title="pelo número de avaliações">${m[0]}</span></td>
       <td style="white-space:nowrap">${t ? fmtTel(t) + (t.length === 10 && !/^[6-9]/.test(t.slice(2)) ? ' <span class="mut peq">fixo</span>' : "") : '<span class="mut">sem telefone</span>'}</td>
       <td>${ja ? '<span class="etq" style="--c:var(--dono)">já no funil</span>' : ""}</td></tr>`; }).join("")}</tbody></table></div>
-    <div class="rodape"><span class="mut peq">Fixo também pode ter WhatsApp Business: o sistema confere antes de mandar.</span>
+    <div class="rodape"><span class="mut peq">Fixo também pode ter WhatsApp Business. Se não tiver, vai para “Sem WhatsApp” no envio.</span>
       <input class="in" id="b_camp" style="width:220px" placeholder="Nome da campanha" value="${esc(lsGet("piq_camp") || "")}">
       <button class="bt pri" id="bManda" ${sel.length ? "" : "disabled"}>Mandar ${sel.length} para a fila</button></div>` : `<div class="folha vazio">Busque um tipo de comércio e uma cidade. Ex.: “pizzaria” em “Bauru, SP”.</div>`}`;
   $("#fb").onsubmit = tenta(async (e) => {
@@ -738,43 +755,41 @@ function telaBuscar() {
 }
 
 // =====================================================================
-// WHATSAPP (Evolution)
+// WEBHOOK IA (o envio é feito por um mini fluxo no n8n)
 // =====================================================================
-function telaWhats() {
-  const w = S.whats || {};
-  const ok = w.estado === "open";
-  $("#tela").innerHTML = topo("WhatsApp", "O número que faz o disparo e onde a IA responde. Ideal: um chip só para prospecção.") + `
+function telaEnvio() {
+  const c = S.cfg || {};
+  $("#tela").innerHTML = topo("Webhook IA", "O backend não fala com a Evolution: ele chama este webhook do n8n, e o n8n envia pelo WhatsApp.") + `
   <div class="zap-g">
-    <div class="folha cp"><h3 class="h">Conexão</h3>
-      ${!w.configurado ? `<div class="aviso erro" style="margin:10px 0">Falta EVOLUTION_URL, EVOLUTION_KEY ou EVOLUTION_INSTANCIA no .env do backend.</div>` : ""}
-      <div class="disp" style="margin-top:8px">
-        <div class="dado"><span>Instância</span><b>${esc(w.instancia || "—")}</b></div>
-        <div class="dado"><span>Situação</span><b style="color:${ok ? "var(--dono)" : "#B42318"}">${ok ? "● conectado" : w.estado === "connecting" ? "● conectando" : "● desconectado"}</b></div>
-        <div class="dado"><span>Número</span><b>${w.numero ? fmtTel(w.numero) : "—"}</b></div>
-        ${w.nome ? `<div class="dado"><span>Nome no WhatsApp</span><b>${esc(w.nome)}</b></div>` : ""}
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-        <button class="bt" id="wAtualiza">Atualizar</button>
-        ${!ok && w.configurado ? `<button class="bt pri" id="wQr">Conectar (QR Code)</button>` : ""}
-        ${ok ? `<button class="bt" id="wTeste">Mandar teste para mim</button>` : ""}
-      </div>
-      <div id="qrBox"></div></div>
+    <div class="folha cp"><h3 class="h">Webhook de envio</h3>
+      <form id="fEnvio" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+        <label class="campo">URL de produção do webhook (n8n)<input id="wUrl" class="in" placeholder="https://n8n.seudominio.com.br/webhook/prospec-envio" value="${esc(c.webhook_envio || "")}"></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="bt pri">Salvar</button><button type="button" class="bt" id="wTeste" ${c.webhook_envio ? "" : "disabled"}>Mandar teste para mim</button></div>
+      </form>
+      <p class="mut peq" style="margin:12px 0 0">O teste vai para o AVISO_NUMERO do .env. Se chegar, o disparo e os avisos estão funcionando.</p>
+      <div class="disp" style="margin-top:14px">
+        <div class="dado"><span>O backend manda</span><b>POST com { numero, texto, delay }</b></div>
+        <div class="dado"><span>Header</span><b>x-n8n-key (a mesma N8N_KEY)</b></div>
+        <div class="dado"><span>O n8n devolve</span><b>a resposta da Evolution</b></div>
+      </div></div>
     <div class="folha cp"><h3 class="h">Cuidados com o número</h3>
       <ul class="passos">
         <li>Chip novo: aqueça uns dias conversando normal antes de ligar o disparo.</li>
         <li>Comece com 20 por dia e espera de 1 a 3 minutos entre mensagens.</li>
         <li>Se responder pelo celular, a IA para naquela conversa sozinha.</li>
-        <li>O número de avisos (AVISO_NUMERO) tem que ser o seu pessoal, sem IA nele, senão as duas IAs conversam entre si.</li>
+        <li>O AVISO_NUMERO tem que ser o seu pessoal, sem IA nele, senão as duas IAs conversam entre si.</li>
+        <li>O workflow de envio tem que estar <b>ativo</b> no n8n, senão o webhook responde 404.</li>
       </ul></div>
   </div>`;
-  $("#tela").onclick = tenta(async (e) => {
-    if (e.target.id === "wAtualiza") { await carregaWhats(true); toast("Atualizado"); }
-    if (e.target.id === "wTeste") { const r = await api("/api/whatsapp/teste", { method: "POST" }); toast("Teste enviado para " + r.para); }
-    if (e.target.id === "wQr") {
-      const r = await api("/api/whatsapp/qr");
-      $("#qrBox").innerHTML = r.base64 ? `<div class="qr"><img alt="QR Code do WhatsApp" src="${esc(r.base64)}"></div><p class="mut peq">No celular: WhatsApp → Aparelhos conectados → Conectar aparelho. O QR vale por uns 40 segundos.${r.pairingCode ? ` Ou use o código <b>${esc(r.pairingCode)}</b>.` : ""}</p>` : `<p class="mut peq">A Evolution não devolveu QR. Talvez já esteja conectado: clique em Atualizar.</p>`;
-      let n = 0; const t = setInterval(async () => { n++; await carregaWhats(true); if ((S.whats && S.whats.estado === "open") || n > 20 || S.tela !== "whatsapp") clearInterval(t); }, 4000);
-    }
+  $("#fEnvio").onsubmit = tenta(async (e) => {
+    e.preventDefault();
+    S.cfg = await api("/api/config", { method: "PATCH", body: { webhook_envio: $("#wUrl").value.trim() } }); S.resumo.config = S.cfg;
+    toast("Webhook salvo"); telaEnvio(); desenhaEstado();
+  });
+  $("#wTeste").onclick = tenta(async () => {
+    const b = $("#wTeste"); b.disabled = true; b.textContent = "Enviando…";
+    try { const r = await api("/api/envio/teste", { method: "POST" }); toast("Teste enviado para " + r.para); }
+    finally { b.disabled = false; b.textContent = "Mandar teste para mim"; }
   });
 }
 
