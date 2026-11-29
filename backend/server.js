@@ -191,11 +191,13 @@ async function enviaTexto(numero, texto) {
     return { ok: false, fora: true, erro: e.message };
   }
 }
+// AVISO_NUMERO aceita mais de um, separados por vírgula: 14999990000,14988880000
+const numerosAviso = () => String(E.AVISO_NUMERO || "").split(/[,;]/).map(normTel).filter(Boolean);
 async function avisar(texto) {
-  const n = normTel(E.AVISO_NUMERO);
-  if (!n) return;
-  const r = await enviaTexto(n, texto);
-  if (!r.ok) console.error("[aviso]", r.erro);
+  for (const n of numerosAviso()) {
+    const r = await enviaTexto(n, texto);
+    if (!r.ok) console.error("[aviso]", fmtTel(n), r.erro);
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -399,12 +401,14 @@ app.patch("/api/config", painel, rota(async (req, res) => {
 
 // ---------- Webhook IA (envio pelo n8n) ----------
 app.post("/api/envio/teste", painel, rota(async (req, res) => {
-  const n = normTel(E.AVISO_NUMERO);
-  if (!n) return res.status(400).json({ erro: "Coloque AVISO_NUMERO no .env para testar" });
+  const ns = numerosAviso();
+  if (!ns.length) return res.status(400).json({ erro: "Coloque AVISO_NUMERO no .env para testar" });
   urlCache.em = 0;
-  const r = await enviaTexto(n, "✅ Teste do ProspectIQ: o envio pelo n8n está funcionando.");
-  if (!r.ok) return res.status(502).json({ erro: r.erro });
-  res.json({ ok: true, para: fmtTel(n) });
+  for (const n of ns) {
+    const r = await enviaTexto(n, "✅ Teste do ProspectIQ: o envio pelo n8n está funcionando.");
+    if (!r.ok) return res.status(502).json({ erro: `${fmtTel(n)}: ${r.erro}` });
+  }
+  res.json({ ok: true, para: ns.map(fmtTel).join(" e ") });
 }));
 
 // ---------- Google (Buscar contatos) ----------
@@ -443,7 +447,7 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
   const texto = txt(req.body.texto, 4000) || "";
   const nomeWa = txt(req.body.nome, 80);
   if (!numero) return res.json({ responder: false, motivo: "número inválido", contexto: "" });
-  if (normTel(E.AVISO_NUMERO) && chaveTel(numero) === chaveTel(normTel(E.AVISO_NUMERO))) {
+  if (numerosAviso().some((a) => chaveTel(a) === chaveTel(numero))) {
     return res.json({ responder: false, motivo: "é o número de avisos", contexto: "" });
   }
   const cfg = await config();
@@ -563,7 +567,7 @@ const cadencia = (cfg) => { const c = String((cfg && cfg.cadencia) || "1,2,3,7")
 
 async function talvezResumo(cfg) {
   const t = agoraSP();
-  if (!cfg.resumo_diario || !normTel(E.AVISO_NUMERO) || t.hora !== 8 || cfg.ultimo_resumo === t.data) return;
+  if (!cfg.resumo_diario || !numerosAviso().length || t.hora !== 8 || cfg.ultimo_resumo === t.data) return;
   if (!(await patchConta(`/prospec_config?id=eq.1&or=(ultimo_resumo.is.null,ultimo_resumo.neq.${t.data})`, { ultimo_resumo: t.data }))) return;
   const ontem = new Date(new Date(t.inicio).getTime() - 864e5).toISOString();
   const [env, resp, donos, tarefas, fila] = await Promise.all([
