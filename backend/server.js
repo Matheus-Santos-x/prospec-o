@@ -1,7 +1,8 @@
 // =====================================================================
 // ProspectIQ · backend
 // O ÚNICO que lê e grava o banco. A tela e o n8n falam com ele por HTTP.
-// Faz também o disparo dos toques pela Evolution (20/dia, horário, espera aleatória).
+// Faz também o disparo dos toques (20/dia, horário, espera aleatória). Quem ENVIA
+// é um mini fluxo do n8n (webhook → Evolution): o backend não fala com a Evolution.
 // Todas as chaves vêm do .env (EasyPanel → Environment). Nada fica no código.
 // =====================================================================
 "use strict";
@@ -16,13 +17,10 @@ const SEGREDO = E.PAINEL_SEGREDO || "";
 const N8N_KEY = E.N8N_KEY || "";
 const SB_URL = (E.SUPABASE_URL || "").replace(/\/+$/, "") + "/rest/v1";
 const SB_KEY = E.SUPABASE_SERVICE_KEY || "";
-const EVO_URL = (E.EVOLUTION_URL || "").replace(/\/+$/, "");
-const EVO_KEY = E.EVOLUTION_KEY || "";
-const EVO_INST = E.EVOLUTION_INSTANCIA || "";
 const GOOGLE_KEY = E.GOOGLE_KEY || "";
 const FUSO = "America/Sao_Paulo";
 
-const OBRIGATORIAS = ["PAINEL_SENHA", "PAINEL_SEGREDO", "N8N_KEY", "SUPABASE_URL", "SUPABASE_SERVICE_KEY", "EVOLUTION_URL", "EVOLUTION_KEY", "EVOLUTION_INSTANCIA"];
+const OBRIGATORIAS = ["PAINEL_SENHA", "PAINEL_SEGREDO", "N8N_KEY", "SUPABASE_URL", "SUPABASE_SERVICE_KEY"];
 const faltando = OBRIGATORIAS.filter((k) => !E[k]);
 if (faltando.length) console.warn("[config] faltando no .env:", faltando.join(", "));
 if (SEGREDO && SEGREDO.length < 24) console.warn("[config] PAINEL_SEGREDO curto: use 32+ caracteres aleatórios");
@@ -32,7 +30,9 @@ const ETAPAS = {
   reuniao: "Reunião", fechado: "Fechado", sem_interesse: "Sem interesse",
   sem_resposta: "Sem resposta", sem_whatsapp: "Sem WhatsApp",
 };
-const CAMPOS_LEAD = "id,nome,telefone,numero_wa,cidade,endereco,categoria,origem,campanha,etapa,etapa_em,toques,proximo_envio,ultimo_envio,respondeu_em,ultima_msg,ultima_msg_em,dono_nome,dono_telefone,precisa_voce,motivo,proximo_passo,responsavel,observacao,resumo_ia,erro_envio,nota_google,avaliacoes,criado_em,atualizado_em";
+// etapas em que o disparo automático para de vez
+const PARADAS = ["dono", "reuniao", "fechado", "sem_interesse", "sem_resposta", "sem_whatsapp"];
+const CAMPOS_LEAD = "id,nome,telefone,numero_wa,cidade,endereco,categoria,origem,campanha,etapa,etapa_em,toques,retomadas,proximo_envio,ultimo_envio,respondeu_em,ultima_msg,ultima_msg_em,dono_nome,dono_telefone,precisa_voce,motivo,proximo_passo,responsavel,observacao,resumo_ia,erro_envio,nota_google,avaliacoes,criado_em,atualizado_em";
 
 // ---------------------------------------------------------------------
 // utilidades
@@ -155,56 +155,47 @@ async function statusIA(numero, status) {
 }
 
 // ---------------------------------------------------------------------
-// Evolution API
+// ENVIO pelo n8n: POST no webhook salvo na tela "Webhook IA" com
+// { numero: "55...", texto, delay } e o header x-n8n-key. O mini fluxo manda
+// pela Evolution e devolve a resposta dela (Respond to Webhook).
 // ---------------------------------------------------------------------
-async function evo(method, path, body) {
-  if (!EVO_URL || !EVO_KEY || !EVO_INST) return { ok: false, status: 0, data: { message: "Evolution não configurada no .env" } };
+let urlCache = { em: 0, v: null };
+async function urlEnvio() {
+  if (Date.now() - urlCache.em < 30000) return urlCache.v;
+  const c = await config();
+  urlCache = { em: Date.now(), v: (c && c.webhook_envio) || null };
+  return urlCache.v;
+}
+// devolve { ok, id, jid } ou { ok:false, fora, erro }. fora = problema de configuração/servidor (não é culpa do número)
+async function enviaTexto(numero, texto) {
+  const url = await urlEnvio();
+  if (!url) return { ok: false, fora: true, erro: "Webhook de envio não configurado (tela Webhook IA)" };
   try {
-    const r = await fetchFn(EVO_URL + path, {
-      method, headers: { apikey: EVO_KEY, "Content-Type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout ? AbortSignal.timeout(25000) : undefined,
+    const r = await fetchFn(url, {
+      method: "POST", headers: { "Content-Type": "application/json", "x-n8n-key": N8N_KEY },
+      body: JSON.stringify({ numero: "55" + numero, texto, delay: rand(1200, 2600) }),
+      signal: AbortSignal.timeout ? AbortSignal.timeout(60000) : undefined,
     });
     const t = await r.text();
-    let data = null;
-    try { data = t ? JSON.parse(t) : null; } catch { data = t; }
-    return { ok: r.ok, status: r.status, data };
+    let d = null;
+    try { d = t ? JSON.parse(t) : null; } catch { d = t; }
+    if (Array.isArray(d)) d = d[0];
+    if (!r.ok) return { ok: false, fora: true, erro: `n8n respondeu ${r.status}${r.status === 404 ? ": o workflow de envio está desativado ou a URL está errada" : r.status === 403 || r.status === 401 ? ": a credencial x-n8n-key do webhook não bate com a N8N_KEY" : ""}` };
+    if (d && d.key && d.key.id) return { ok: true, id: d.key.id, jid: d.key.remoteJid || null };
+    const e = d && (d.error || d.message || d.response) ;
+    const erro = String((e && (typeof e === "string" ? e : [e.message, e.description].filter(Boolean).join(" · ") || JSON.stringify(e))) || (typeof d === "string" ? d : JSON.stringify(d)) || "sem resposta").slice(0, 300);
+    if (/workflow (was|got) started/i.test(erro)) return { ok: false, fora: true, erro: "No webhook do n8n, o Respond tem que ser \"Using Respond to Webhook Node\"" };
+    const fora = !/exists|not.*whatsapp|n[aã]o.*whatsapp/i.test(erro) && /unauthori|forbidden|ECONN|ENOTFOUND|timeout|socket|closed|instance|inst[aâ]ncia|5\d\d/i.test(erro);
+    return { ok: false, fora, erro };
   } catch (e) {
-    return { ok: false, status: 0, data: { message: e.message } };
+    return { ok: false, fora: true, erro: e.message };
   }
-}
-const INST = () => enc(EVO_INST);
-const erroEvo = (r) => { const d = r.data || {}; const m = d.response && d.response.message; return String((Array.isArray(m) ? JSON.stringify(m) : m) || d.message || d.error || `HTTP ${r.status}`).slice(0, 300); };
-const evoFora = (r) => r.status === 0 || r.status >= 500 || r.status === 401 || r.status === 403;
-
-async function enviaTexto(numero, texto) {
-  return evo("POST", `/message/sendText/${INST()}`, { number: "55" + numero, text: texto, delay: rand(1200, 2600) });
 }
 async function avisar(texto) {
   const n = normTel(E.AVISO_NUMERO);
   if (!n) return;
   const r = await enviaTexto(n, texto);
-  if (!r.ok) console.error("[aviso]", erroEvo(r));
-}
-let estadoCache = { em: 0, v: null };
-async function estadoWhats(forcar) {
-  if (!forcar && estadoCache.v && Date.now() - estadoCache.em < 60000) return estadoCache.v;
-  const v = { configurado: !!(EVO_URL && EVO_KEY && EVO_INST), instancia: EVO_INST || null, estado: "desconhecido", numero: null, nome: null };
-  if (v.configurado) {
-    const r = await evo("GET", `/instance/fetchInstances?instanceName=${INST()}`);
-    const it = r.ok && (Array.isArray(r.data) ? r.data[0] : r.data);
-    if (it && (it.connectionStatus || it.instance)) {
-      const i = it.instance || it;
-      v.estado = i.connectionStatus || i.state || i.status || "desconhecido";
-      v.numero = normTel(String(i.ownerJid || i.owner || "").split("@")[0]);
-      v.nome = i.profileName || null;
-    } else {
-      const s = await evo("GET", `/instance/connectionState/${INST()}`);
-      v.estado = s.ok ? (s.data && s.data.instance && s.data.instance.state) || "desconhecido" : "erro";
-      if (!s.ok) v.erro = erroEvo(s);
-    }
-  }
-  estadoCache = { em: Date.now(), v };
-  return v;
+  if (!r.ok) console.error("[aviso]", r.erro);
 }
 
 // ---------------------------------------------------------------------
@@ -261,17 +252,17 @@ const rota = (fn) => (req, res) => fn(req, res).catch((e) => {
 // ---------- resumo (tela Hoje) ----------
 app.get("/api/resumo", painel, rota(async (req, res) => {
   const t = agoraSP();
-  const [cfg, etapas, tarefas, enviadosHoje, respostasHoje, donosHoje, whats] = await Promise.all([
+  const [cfg, etapas, tarefas, enviadosHoje, respostasHoje, donosHoje] = await Promise.all([
     config(),
     Promise.all(Object.keys(ETAPAS).map((k) => contar(`/prospec_leads?etapa=eq.${k}`))),
     sb("GET", `/prospec_leads?or=(precisa_voce.is.true,etapa.eq.dono)&select=${CAMPOS_LEAD}&order=ultima_msg_em.desc.nullslast&limit=40`),
     contar(`/prospec_mensagens?autor=eq.disparo&erro=is.null&criado_em=gte.${enc(t.inicio)}`),
     contar(`/prospec_leads?respondeu_em=gte.${enc(t.inicio)}`),
     contar(`/prospec_leads?etapa=eq.dono&etapa_em=gte.${enc(t.inicio)}`),
-    estadoWhats(),
   ]);
+  const whats = { configurado: !!(cfg && cfg.webhook_envio) };
   const porEtapa = Object.fromEntries(Object.keys(ETAPAS).map((k, i) => [k, etapas[i]]));
-  const followups = await contar(`/prospec_leads?etapa=eq.em_contato&respondeu_em=is.null&toques=gte.1&toques=lt.3`);
+  const followups = await contar(`/prospec_leads?etapa=in.(em_contato,quente)&proximo_envio=not.is.null`);
   res.json({ hoje: { enviados: enviadosHoje, respostas: respostasHoje, donos: donosHoje }, porEtapa, tarefas, config: cfg, whats, followups, agora: t });
 }));
 
@@ -346,7 +337,8 @@ app.patch("/api/leads/:id", painel, rota(async (req, res) => {
   }
   if ("dono_telefone" in patch && patch.dono_telefone) patch.dono_telefone = normTel(patch.dono_telefone) || patch.dono_telefone;
   // voltar para a fila = começa os toques do zero
-  if (patch.etapa === "fila" && lead.etapa !== "fila") Object.assign(patch, { toques: 0, respondeu_em: null, proximo_envio: null, erro_envio: null });
+  if (patch.etapa === "fila" && lead.etapa !== "fila") Object.assign(patch, { toques: 0, retomadas: 0, respondeu_em: null, proximo_envio: null, erro_envio: null });
+  if (PARADAS.includes(patch.etapa)) patch.proximo_envio = null;
   const novo = await atualizaLead(lead, patch);
   if (patch.etapa && patch.etapa !== lead.etapa) await registra(lead.id, "evento", "sistema", `Você moveu para ${ETAPAS[patch.etapa]}`);
   res.json(novo);
@@ -382,8 +374,18 @@ app.patch("/api/config", painel, rota(async (req, res) => {
   const b = req.body || {}, p = {};
   const int = (k, a, z) => { if (k in b) { const n = Math.round(Number(b[k])); if (!Number.isFinite(n) || n < a || n > z) throw Object.assign(new Error(`Valor inválido: ${k}`), { status: 400 }); p[k] = n; } };
   ["disparo_ligado", "ia_ligada", "resumo_diario"].forEach((k) => { if (k in b) p[k] = !!b[k]; });
-  int("limite_dia", 0, 300); int("hora_inicio", 0, 23); int("hora_fim", 1, 24); int("intervalo_min", 20, 3600); int("intervalo_max", 20, 7200); int("dias_entre_toques", 1, 30);
-  ["toque1", "toque2", "toque3"].forEach((k) => { if (k in b) p[k] = txt(b[k], 1500); });
+  int("limite_dia", 0, 300); int("hora_inicio", 0, 23); int("hora_fim", 1, 24); int("intervalo_min", 20, 3600); int("intervalo_max", 20, 7200); int("max_semanais", 0, 104); int("retomada_dias", 1, 30);
+  ["toque1", "toque2", "toque3", "toque4", "toque5", "toque_semanal", "toque_retomada"].forEach((k) => { if (k in b) p[k] = txt(b[k], 1500); });
+  if ("cadencia" in b) {
+    const c = String(b.cadencia).split(",").map((x) => Math.round(Number(x)));
+    if (c.length !== 4 || c.some((x) => !(x >= 1 && x <= 60))) return res.status(400).json({ erro: "Os intervalos entre os toques têm que ser de 1 a 60 dias" });
+    p.cadencia = c.join(",");
+  }
+  if ("webhook_envio" in b) {
+    const u = String(b.webhook_envio || "").trim();
+    if (u && !/^https?:\/\/\S+$/i.test(u)) return res.status(400).json({ erro: "Cole a URL completa do webhook (https://...)" });
+    p.webhook_envio = u || null; urlCache.em = 0;
+  }
   if ("dias_semana" in b) p.dias_semana = String(b.dias_semana).split(",").map((x) => x.trim()).filter((x) => /^[0-6]$/.test(x)).join(",");
   const atual = await config();
   const f = { ...atual, ...p };
@@ -395,19 +397,13 @@ app.patch("/api/config", painel, rota(async (req, res) => {
   res.json(r[0]);
 }));
 
-// ---------- WhatsApp (Evolution) ----------
-app.get("/api/whatsapp", painel, rota(async (req, res) => res.json(await estadoWhats(req.query.forcar === "1"))));
-app.get("/api/whatsapp/qr", painel, rota(async (req, res) => {
-  const r = await evo("GET", `/instance/connect/${INST()}`);
-  if (!r.ok) return res.status(502).json({ erro: erroEvo(r) });
-  estadoCache.em = 0;
-  res.json({ base64: (r.data && (r.data.base64 || (r.data.qrcode && r.data.qrcode.base64))) || null, pairingCode: (r.data && r.data.pairingCode) || null, estado: r.data && r.data.instance && r.data.instance.state });
-}));
-app.post("/api/whatsapp/teste", painel, rota(async (req, res) => {
+// ---------- Webhook IA (envio pelo n8n) ----------
+app.post("/api/envio/teste", painel, rota(async (req, res) => {
   const n = normTel(E.AVISO_NUMERO);
   if (!n) return res.status(400).json({ erro: "Coloque AVISO_NUMERO no .env para testar" });
-  const r = await enviaTexto(n, "✅ Teste do ProspectIQ: o disparo está chegando certinho.");
-  if (!r.ok) return res.status(502).json({ erro: erroEvo(r) });
+  urlCache.em = 0;
+  const r = await enviaTexto(n, "✅ Teste do ProspectIQ: o envio pelo n8n está funcionando.");
+  if (!r.ok) return res.status(502).json({ erro: r.erro });
   res.json({ ok: true, para: fmtTel(n) });
 }));
 
@@ -459,15 +455,18 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
   }
   const patch = { ultima_msg: texto.slice(0, 300) || "[mensagem]", ultima_msg_em: agoraISO(), numero_wa: numero };
   if (!lead.respondeu_em) patch.respondeu_em = agoraISO();
-  if (["fila", "sem_resposta", "sem_whatsapp", "em_contato"].includes(lead.etapa)) { patch.etapa = "em_contato"; patch.proximo_envio = null; }
+  if (["fila", "sem_resposta", "sem_whatsapp", "em_contato"].includes(lead.etapa)) patch.etapa = "em_contato";
   const base = await sbUm(`/prospec_base_clientes?numero=eq.${numero}&select=Status`);
   const pausada = !!(base && base.Status === "DESATIVO");
   const responder = !!(cfg && cfg.ia_ligada) && !pausada;
+  // respondeu: para os toques. Se a conversa morrer (ex.: "vou passar pro dono" e some), a retomada volta a chamar
+  patch.retomadas = 0;
+  patch.proximo_envio = responder && ["em_contato", "quente"].includes(patch.etapa || lead.etapa) ? emSeg(diasRetomada(cfg) * 86400) : null;
   if (!responder && !lead.precisa_voce) Object.assign(patch, { precisa_voce: true, motivo: pausada ? "Respondeu (IA pausada nesta conversa)" : "Respondeu e a IA está desligada" });
   lead = await atualizaLead(lead, patch);
   if (texto) await registra(lead.id, "entrada", "cliente", texto);
 
-  const enviados = (await sb("GET", `/prospec_mensagens?lead_id=eq.${lead.id}&autor=eq.disparo&erro=is.null&select=texto,criado_em&order=criado_em.asc&limit=3`)) || [];
+  const enviados = ((await sb("GET", `/prospec_mensagens?lead_id=eq.${lead.id}&autor=eq.disparo&erro=is.null&select=texto,criado_em&order=criado_em.desc&limit=4`)) || []).reverse();
   const data = (d) => new Date(d).toLocaleString("pt-BR", { timeZone: FUSO, weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const linhas = [
     `Restaurante: ${lead.nome}${lead.cidade ? " · " + lead.cidade : ""}`,
@@ -475,7 +474,7 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
     lead.dono_nome || lead.dono_telefone ? `Dono já informado: ${lead.dono_nome || "sem nome"} ${fmtTel(lead.dono_telefone || "")}`.trim() : "Dono: ainda não sabemos quem é",
     lead.resumo_ia ? `O que já sabemos: ${lead.resumo_ia}` : null,
     lead.observacao ? `Anotação do Matheus: ${lead.observacao}` : null,
-    enviados.length ? "Mensagens automáticas que já enviamos para esse número (foram enviadas por nós, antes desta conversa):\n" + enviados.map((m, i) => `${i + 1}) ${data(m.criado_em)}: "${m.texto}"`).join("\n") : "Nós não mandamos mensagem antes: foi o restaurante que chamou primeiro.",
+    enviados.length ? "Últimas mensagens automáticas que enviamos para esse número (foram enviadas por nós):\n" + enviados.map((m, i) => `${i + 1}) ${data(m.criado_em)}: "${m.texto}"`).join("\n") : "Nós não mandamos mensagem antes: foi o restaurante que chamou primeiro.",
     `Agora: ${data(new Date())}`,
   ].filter(Boolean);
   res.json({ responder, lead_id: lead.id, etapa: lead.etapa, nome: lead.nome, contexto: linhas.join("\n") });
@@ -508,6 +507,7 @@ app.post("/api/n8n/mensagem", n8n, rota(async (req, res) => {
   const patch = { ultima_msg: texto.slice(0, 300), ultima_msg_em: agoraISO() };
   if (autor === "voce") Object.assign(patch, { proximo_envio: null, precisa_voce: false, motivo: null }); // você assumiu: para os toques automáticos
   if (autor === "voce" && lead.etapa === "fila") patch.etapa = "em_contato";
+  if (autor === "ia" && ["em_contato", "quente"].includes(lead.etapa)) { const c = await config(); patch.proximo_envio = emSeg(diasRetomada(c) * 86400); } // conversa viva: empurra a retomada
   await atualizaLead(lead, patch);
   res.json({ ok: true });
 }));
@@ -532,6 +532,7 @@ app.post("/api/n8n/lead", n8n, rota(async (req, res) => {
   if (etapa === "dono" && !patch.dono_telefone && !lead.dono_telefone) patch.dono_telefone = lead.numero_wa || lead.telefone; // quem está falando é o dono
   if (etapa && !["reuniao", "fechado"].includes(lead.etapa) && etapa !== lead.etapa) { patch.etapa = etapa; feito.push(`etapa: ${ETAPAS[etapa]}`); }
   if (!vazio(b.resumo)) patch.resumo_ia = txt(b.resumo, 600);
+  if (PARADAS.includes(patch.etapa)) patch.proximo_envio = null;
   const precisa = verdade(b.precisa_voce) || etapa === "dono" || etapa === "reuniao";
   if (precisa) { patch.precisa_voce = true; patch.motivo = txt(vazio(b.motivo) ? (etapa === "dono" ? "Chamar o dono" : etapa === "reuniao" ? "Confirmar a reunião" : "A IA pediu sua ajuda") : b.motivo, 200); }
   if (!Object.keys(patch).length) return res.json({ ok: true, mensagem: "Nada para salvar. Siga a conversa." });
@@ -555,14 +556,10 @@ app.post("/api/n8n/lead", n8n, rota(async (req, res) => {
 // DISPARO (roda aqui dentro, a cada 20 s). Com várias réplicas, só uma
 // consegue a trava da vez (proximo_disparo na prospec_config).
 // =====================================================================
-let rodando = false, ultimaVarredura = 0;
-
-async function varreSemResposta(cfg) {
-  if (Date.now() - ultimaVarredura < 10 * 60000) return;
-  ultimaVarredura = Date.now();
-  // 3 toques sem resposta e passou o prazo → Sem resposta
-  await sb("PATCH", `/prospec_leads?etapa=eq.em_contato&respondeu_em=is.null&toques=gte.3&proximo_envio=lte.${enc(agoraISO())}`, { etapa: "sem_resposta", etapa_em: agoraISO(), proximo_envio: null }, "return=minimal");
-}
+let rodando = false;
+const diasRetomada = (cfg) => (cfg && cfg.retomada_dias) || 2;
+// dias de espera depois do 1º, 2º, 3º e 4º toque. Depois do 5º: semanal
+const cadencia = (cfg) => { const c = String((cfg && cfg.cadencia) || "1,2,3,7").split(",").map(Number).filter((x) => x > 0); return c.length === 4 ? c : [1, 2, 3, 7]; };
 
 async function talvezResumo(cfg) {
   const t = agoraSP();
@@ -582,51 +579,55 @@ async function talvezResumo(cfg) {
 
 async function proximoLead() {
   const agora = enc(agoraISO());
-  const f = await sbUm(`/prospec_leads?etapa=eq.em_contato&respondeu_em=is.null&toques=gte.1&toques=lt.3&proximo_envio=lte.${agora}&order=proximo_envio.asc&limit=1&select=*`);
+  const f = await sbUm(`/prospec_leads?etapa=in.(em_contato,quente)&telefone=not.is.null&proximo_envio=lte.${agora}&order=proximo_envio.asc&limit=1&select=*`);
   if (f) return f;
-  return sbUm(`/prospec_leads?etapa=eq.fila&telefone=not.is.null&order=criado_em.asc&limit=1&select=*`);
+  return sbUm(`/prospec_leads?etapa=eq.fila&telefone=not.is.null&or=(proximo_envio.is.null,proximo_envio.lte.${agora})&order=criado_em.asc&limit=1&select=*`);
 }
 
 // devolve: "enviou" | "pulou" | "fora" (Evolution fora do ar)
 async function dispara(lead, cfg) {
   const fresco = await sbUm(`/prospec_leads?id=eq.${lead.id}&select=*`);
-  if (!fresco || fresco.respondeu_em || !["fila", "em_contato"].includes(fresco.etapa)) return "pulou";
+  if (!fresco || !["fila", "em_contato", "quente"].includes(fresco.etapa)) return "pulou";
+  if (fresco.proximo_envio && new Date(fresco.proximo_envio) > new Date()) return "pulou"; // respondeu enquanto isso
   lead = fresco;
-  const n = (lead.toques || 0) + 1;
-  const modelo = cfg["toque" + n];
-  if (!modelo) { // toque vazio: encerra a sequência
-    await atualizaLead(lead, { toques: 3, proximo_envio: agoraISO() });
+  const lim = cfg.max_semanais > 0 ? cfg.max_semanais : Infinity; // 0 = sem limite
+  const retomada = !!lead.respondeu_em; // já conversou e sumiu
+  let n, modelo, proxDias;
+  if (retomada) {
+    n = (lead.retomadas || 0) + 1;
+    modelo = n <= lim ? cfg.toque_retomada : null;
+    proxDias = 7;
+  } else {
+    n = (lead.toques || 0) + 1;
+    modelo = n <= 5 ? cfg["toque" + n] || cfg.toque_semanal : n - 5 <= lim ? cfg.toque_semanal : null;
+    proxDias = n <= 4 ? cadencia(cfg)[n - 1] : 7;
+  }
+  if (!modelo) { // acabou a sequência sem resposta
+    await atualizaLead(lead, { etapa: "sem_resposta", proximo_envio: null });
+    await registra(lead.id, "evento", "sistema", retomada ? "Parou de responder: foi para Sem resposta" : "Sem resposta depois de todos os toques");
     return "pulou";
   }
-  let numero = lead.numero_wa;
-  if (!numero) {
-    const chk = await evo("POST", `/chat/whatsappNumbers/${INST()}`, { numbers: ["55" + lead.telefone] });
-    if (!chk.ok) { if (evoFora(chk)) return "fora"; await atualizaLead(lead, { erro_envio: erroEvo(chk) }); return "pulou"; }
-    const it = Array.isArray(chk.data) ? chk.data[0] : null;
-    if (!it || !it.exists) {
-      await atualizaLead(lead, { etapa: "sem_whatsapp", erro_envio: null, proximo_envio: null });
-      await registra(lead.id, "evento", "sistema", `O número ${fmtTel(lead.telefone)} não tem WhatsApp`);
-      return "pulou";
-    }
-    numero = normTel(String(it.jid || it.number || "").split("@")[0]) || lead.telefone;
-  }
+  const numero = lead.numero_wa || lead.telefone;
   const texto = montaTexto(modelo, lead);
   const env = await enviaTexto(numero, texto);
   if (!env.ok) {
-    if (evoFora(env)) return "fora";
-    const erro = erroEvo(env);
-    await registra(lead.id, "saida", "disparo", texto, { erro });
-    const semWa = /exists|not.*whatsapp|jid/i.test(erro);
-    await atualizaLead(lead, semWa ? { etapa: "sem_whatsapp", erro_envio: "Número sem WhatsApp", proximo_envio: null } : { erro_envio: erro, proximo_envio: emSeg(6 * 3600) });
+    if (env.fora) { console.error("[disparo]", env.erro); return "fora"; }
+    await registra(lead.id, "saida", "disparo", texto, { erro: env.erro });
+    // número sem WhatsApp, ou 2ª falha seguida no mesmo número → Sem WhatsApp
+    const semWa = /exists|not.*whatsapp|n[aã]o.*whatsapp|jid/i.test(env.erro) || !!lead.erro_envio;
+    await atualizaLead(lead, semWa ? { etapa: "sem_whatsapp", erro_envio: env.erro, proximo_envio: null } : { erro_envio: env.erro, proximo_envio: emSeg(6 * 3600) });
+    if (semWa) await registra(lead.id, "evento", "sistema", `O número ${fmtTel(numero)} não recebeu: parece não ter WhatsApp`);
     return "pulou";
   }
-  await registra(lead.id, "saida", "disparo", texto, { wa_id: env.data && env.data.key && env.data.key.id });
+  const numWa = normTel(String(env.jid || "").split("@")[0]) || numero; // o WhatsApp diz o número certo (com ou sem o 9)
+  await registra(lead.id, "saida", "disparo", texto, { wa_id: env.id });
   await atualizaLead(lead, {
-    toques: n, etapa: "em_contato", numero_wa: numero, ultimo_envio: agoraISO(), erro_envio: null,
-    proximo_envio: emSeg((cfg.dias_entre_toques || 1) * 86400), ultima_msg: texto.slice(0, 300), ultima_msg_em: agoraISO(),
+    ...(retomada ? { retomadas: n } : { toques: n }), etapa: lead.etapa === "fila" ? "em_contato" : lead.etapa,
+    numero_wa: numWa, ultimo_envio: agoraISO(), erro_envio: null,
+    proximo_envio: emSeg(proxDias * 86400), ultima_msg: texto.slice(0, 300), ultima_msg_em: agoraISO(),
   });
   // já deixa a base do n8n pronta para a resposta (não mexe se você pausou)
-  await sb("POST", "/prospec_base_clientes?on_conflict=numero", [{ numero, Status: "ATIVO" }], "resolution=ignore-duplicates,return=minimal").catch(() => {});
+  await sb("POST", "/prospec_base_clientes?on_conflict=numero", [{ numero: numWa, Status: "ATIVO" }], "resolution=ignore-duplicates,return=minimal").catch(() => {});
   return "enviou";
 }
 
@@ -636,9 +637,8 @@ async function tick() {
   try {
     const cfg = await config();
     if (!cfg) return;
-    await varreSemResposta(cfg).catch((e) => console.error("[varredura]", e.message));
     await talvezResumo(cfg).catch((e) => console.error("[resumo]", e.message));
-    if (!cfg.disparo_ligado) return;
+    if (!cfg.disparo_ligado || !cfg.webhook_envio) return;
     const t = agoraSP();
     const dias = String(cfg.dias_semana || "").split(",").map(Number);
     if (!dias.includes(t.dow) || t.hora < cfg.hora_inicio || t.hora >= cfg.hora_fim) return;
@@ -653,10 +653,10 @@ async function tick() {
     const r = await dispara(lead, cfg);
     if (r === "pulou") await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: emSeg(8) }, "return=minimal");
     if (r === "fora") {
-      console.error("[disparo] Evolution fora do ar ou chave errada. Tento de novo em 10 min.");
+      console.error("[disparo] envio pelo n8n falhou (webhook/Evolution). Tento de novo em 10 min.");
       await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: emSeg(600) }, "return=minimal");
     }
-    if (r === "enviou") console.log(`[disparo] toque ${lead.toques + 1} → ${lead.nome} · próximo em ${espera}s`);
+    if (r === "enviou") console.log(`[disparo] ${lead.respondeu_em ? "retomada" : "toque " + ((lead.toques || 0) + 1)} → ${lead.nome} · próximo em ${espera}s`);
   } catch (e) {
     console.error("[disparo]", e.message, e.detalhe ? JSON.stringify(e.detalhe) : "");
   } finally {
