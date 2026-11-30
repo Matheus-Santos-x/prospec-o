@@ -646,7 +646,7 @@ async function talvezResumo(cfg) {
 }
 
 // 1ª mensagem: só quem você liberou no "Iniciar disparo" (a qualquer hora)
-const proximoNovo = () => sbUm(`/prospec_leads?etapa=eq.fila&liberado=is.true&telefone=not.is.null&order=criado_em.asc,id.asc&limit=1&select=*`);
+const proximoNovo = () => sbUm(`/prospec_leads?etapa=eq.fila&liberado=is.true&telefone=not.is.null&or=(proximo_envio.is.null,proximo_envio.lte.${enc(agoraISO())})&order=criado_em.asc,id.asc&limit=1&select=*`);
 // retornos (2º toque em diante, semanal, retomada): automáticos
 const proximoRetorno = () => sbUm(`/prospec_leads?etapa=in.(em_contato,quente)&telefone=not.is.null&proximo_envio=lte.${enc(agoraISO())}&order=proximo_envio.asc&limit=1&select=*`);
 async function proximoLead() { return (await proximoNovo()) || (await proximoRetorno()); }
@@ -678,7 +678,8 @@ async function dispara(lead, cfg, forcar) {
   }
   const numero = lead.numero_wa || lead.telefone;
   // uma linha com --- no texto do toque = manda o que vem depois como outra mensagem (2 balões)
-  const partes = montaTexto(modelo, lead).split(/\n\s*-{3,}\s*(?:\n|$)/).map((x) => x.trim()).filter(Boolean);
+  const partes = montaTexto(modelo, lead).split(/\n\s*-{3,}\s*(?:\n|$)/).map((x) => x.trim()).filter(Boolean)
+    .map((x) => x.charAt(0).toUpperCase() + x.slice(1)); // "bom dia!" → "Bom dia!"
   const texto = partes.join("\n\n");
   const env = await enviaTexto(numero, partes[0]);
   if (!env.ok) {
