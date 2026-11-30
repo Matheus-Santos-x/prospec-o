@@ -268,7 +268,7 @@ function desenhaEstado() {
   const c = S.cfg, el = $("#estado"); if (!el) return;
   const conectado = !!(c && c.webhook_envio);
   el.innerHTML = `<div><i class="pt ${conectado ? "ok" : c ? "mal" : ""}"></i>${c ? (conectado ? "Webhook de envio ok" : "Sem webhook de envio") : "…"}</div>
-    <div><i class="pt ${c && c.disparo_ligado ? "ok" : ""}"></i>Disparo ${c ? (c.disparo_ligado ? "ligado" : "desligado") : "…"}</div>
+    <div><i class="pt ${c && c.disparo_ligado ? "ok" : ""}"></i>Retornos ${c ? (c.disparo_ligado ? "automáticos" : "desligados") : "…"}</div>
     <div><i class="pt ${c && c.ia_ligada ? "ok" : ""}"></i>IA ${c ? (c.ia_ligada ? "respondendo" : "desligada") : "…"}</div>`;
   const n = S.resumo ? S.resumo.tarefas.length : 0, ct = $("#ctHoje");
   if (ct) { ct.textContent = n; ct.classList.toggle("hidden", !n); }
@@ -289,7 +289,7 @@ async function recarrega() {
   if (document.hidden || !S.token) return;
   try { await carregaTudo(); } catch { return; }
   const a = document.activeElement, digitando = a && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
-  if (!digitando && !document.querySelector(".modal") && (S.tela === "hoje" || S.tela === "funil")) redesenha(); else desenhaEstado();
+  if (!digitando && !document.querySelector(".modal") && (S.tela === "hoje" || S.tela === "funil")) redesenha(); else { desenhaEstado(); atualizaDisparo(); }
   if (S.ficha) atualizaHist();
 }
 // redesenha sem perder a rolagem (da página e do funil)
@@ -306,8 +306,8 @@ function telaHoje() {
   const c = r.config || {};
   const frase = r.hoje.enviados || r.hoje.respostas
     ? `Hoje saíram ${r.hoje.enviados} ${r.hoje.enviados === 1 ? "mensagem" : "mensagens"}, ${r.hoje.respostas} ${r.hoje.respostas === 1 ? "restaurante respondeu" : "restaurantes responderam"} e ${r.hoje.donos === 1 ? "veio 1 contato de dono" : `vieram ${r.hoje.donos} contatos de dono`}.`
-    : c.disparo_ligado ? "O disparo está ligado. As primeiras mensagens saem dentro do horário." : "O disparo está desligado. Ligue em Campanhas da IA quando a lista estiver pronta.";
-  const dentro = c.disparo_ligado && podeAgora(c, r.agora);
+    : (pe.fila || 0) ? `Tem ${pe.fila} na fila esperando você apertar o disparo.` : "Suba a lista do dia em Campanhas e aperte o disparo.";
+  const dentro = podeAgora(c, r.agora);
   $("#tela").innerHTML = topo(nomeDia[0].toUpperCase() + nomeDia.slice(1), "O que precisa de você. O resto a IA está tocando.") + `
   <div class="hoje">
     <div class="folha saud"><div><h2 class="h">${oi}, Matheus.</h2><p>${frase}</p></div>
@@ -325,12 +325,12 @@ function telaHoje() {
       <div class="folha bloco"><h3 class="h">Funil agora</h3>
         ${PRINCIPAIS.map((k) => `<div class="lf" style="--c:var(--${k})"><span>${NOME_ETAPA[k]}</span><span class="bar"><i style="width:${Math.round(((pe[k] || 0) / max) * 100)}%"></i></span><b>${pe[k] || 0}</b></div>`).join("")}
         <p class="mut peq" style="margin:10px 0 0">${(pe.sem_resposta || 0)} sem resposta · ${(pe.sem_whatsapp || 0)} sem WhatsApp</p></div>
-      <div class="folha bloco disp"><h3 class="h">Disparo <span class="st ${c.disparo_ligado ? "on" : "off"}">${c.disparo_ligado ? (dentro ? "rodando" : "fora do horário") : "desligado"}</span></h3>
-        <div class="dado"><span>Hoje</span><b>${r.hoje.enviados} de ${c.limite_dia}</b></div>
-        <div class="dado"><span>Na fila</span><b>${pe.fila || 0} restaurantes</b></div>
-        <div class="dado"><span>Esperando 2º/3º toque</span><b>${r.followups}</b></div>
-        <div class="dado"><span>Próximo envio</span><b>${c.disparo_ligado ? (dentro ? (c.proximo_disparo && new Date(c.proximo_disparo) > new Date() ? quando(c.proximo_disparo) : "em instantes") : `${diasTexto(c.dias_semana)} às ${c.hora_inicio}h`) : "—"}</b></div>
-        <button class="bt" style="width:100%;margin-top:12px" data-ir="campanhas">Ajustar campanha</button></div>
+      <div class="folha bloco disp"><h3 class="h">Disparo <span class="st ${r.disparo && r.disparo.enviando ? "on" : ""}">${r.disparo && r.disparo.enviando ? "enviando" : "parado"}</span></h3>
+        <div class="dado"><span>Na fila para você disparar</span><b>${pe.fila || 0}</b></div>
+        <div class="dado"><span>Mensagens hoje</span><b>${r.hoje.enviados}</b></div>
+        <div class="dado"><span>Retornos automáticos</span><b>${c.disparo_ligado ? `${r.hoje.retornos || 0} de ${c.limite_dia} hoje` : "desligados"}</b></div>
+        <div class="dado"><span>Retornos esperando</span><b>${r.vencidos || 0}${c.disparo_ligado && r.vencidos ? (dentro ? " · saindo" : ` · saem ${diasTexto(c.dias_semana)} às ${hhmm(c.hora_inicio, c.min_inicio)}`) : ""}</b></div>
+        <button class="bt pri" style="width:100%;margin-top:12px" data-ir="campanhas">${r.disparo && r.disparo.enviando ? "Ver o disparo" : pe.fila ? `Ir disparar (${pe.fila})` : "Subir lista do disparo"}</button></div>
     </div>
   </div>`;
   $("#tela").onclick = tenta(async (e) => {
@@ -340,9 +340,11 @@ function telaHoje() {
     else if (i) ir(i.dataset.ir);
   });
 }
+const hhmm = (h, m) => String(h % 24).padStart(2, "0") + ":" + String(m || 0).padStart(2, "0");
 function podeAgora(c, ag) {
   if (!ag) return true;
-  return String(c.dias_semana).split(",").map(Number).includes(ag.dow) && ag.hora >= c.hora_inicio && ag.hora < c.hora_fim;
+  const m = ag.hora * 60 + ag.minuto;
+  return String(c.dias_semana).split(",").map(Number).includes(ag.dow) && m >= c.hora_inicio * 60 + (c.min_inicio || 0) && m < c.hora_fim * 60 + (c.min_fim || 0);
 }
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 function diasTexto(s) { const d = String(s || "").split(",").filter(Boolean).map(Number).sort(); if (d.join() === "1,2,3,4,5,6") return "seg a sáb"; if (d.join() === "1,2,3,4,5") return "seg a sex"; if (d.length === 7) return "todo dia"; return d.map((x) => DIAS[x]).join(", "); }
@@ -492,6 +494,7 @@ function desenhaFicha() {
       <div class="g-acoes">
         ${tel ? `<a class="bt zap" target="_blank" rel="noopener" href="${zap(tel, msgPadrao({ ...l, dono_telefone: null }))}">Chamar no WhatsApp</a>` : ""}
         <select class="in" data-c="etapa" style="width:auto;flex:1;min-width:170px;font-weight:600">${ETAPAS.map((e) => `<option value="${e[0]}" ${e[0] === l.etapa ? "selected" : ""}>● ${e[1]}</option>`).join("")}</select>
+        ${["fila", "em_contato", "quente"].includes(l.etapa) ? `<button class="bt pri" id="envAgora">${l.etapa === "fila" ? "Disparar 1º toque agora" : "Disparar próximo toque agora"}</button>` : ""}
       </div>
       ${l.erro_envio ? `<div class="aviso erro" style="margin:0">Último envio falhou: ${esc(l.erro_envio)}</div>` : ""}
       <div class="ia-sw"><span><b>IA nesta conversa</b><br><span class="mut peq">${l.ia_pausada ? "Pausada: só você responde (pelo celular)." : "A IA responde quando o restaurante escrever."}</span></span><button class="tg ${l.ia_pausada ? "" : "on"}" id="tgIA" aria-label="IA nesta conversa"></button></div>
@@ -520,6 +523,11 @@ function desenhaFicha() {
       setLead(l.id, { ia_pausada: pausada }); toast(pausada ? "IA pausada nesta conversa" : "IA ligada nesta conversa"); desenhaFicha(); atualizaHist();
     }
     if (e.target.id === "resolvido") { await salva("precisa_voce", false); desenhaFicha(); }
+    if (e.target.id === "envAgora") {
+      e.target.disabled = true; e.target.textContent = "Enviando…";
+      try { await api("/api/disparar", { method: "POST", body: { lead_id: l.id } }); toast("Enviado ✓"); await carregaTudo(); desenhaFicha(); atualizaHist(); if (S.tela === "funil" || S.tela === "hoje") redesenha(); }
+      catch (er) { const b = $("#envAgora"); if (b) { b.disabled = false; b.textContent = "Disparar agora"; } throw er; }
+    }
     if (e.target.id === "apagar" && confirm(`Apagar ${l.nome} e todo o histórico?`)) {
       await api("/api/leads/" + l.id, { method: "DELETE" }); S.leads = S.leads.filter((x) => x.id !== l.id); fechaFicha(); toast("Apagado"); desenha();
     }
@@ -552,12 +560,16 @@ function telaCampanhas() {
   $("#tela").innerHTML = topo("Campanhas da IA", "Cada lista que você sobe entra na fila. O disparo manda os toques, a IA conversa e entrega no funil quem passar o contato do dono.") + `
   <div class="camp">
     <div class="folha cp">
-      <h3 class="h">Disparo e IA</h3>
-      <div class="liga">
-        <div class="ia-sw"><span><b>Disparo</b><br><span class="mut peq">manda os toques da fila</span></span><button class="tg ${c.disparo_ligado ? "on" : ""}" data-tg="disparo_ligado" aria-label="Disparo"></button></div>
-        <div class="ia-sw"><span><b>IA respondendo</b><br><span class="mut peq">responde quem escrever</span></span><button class="tg ${c.ia_ligada ? "on" : ""}" data-tg="ia_ligada" aria-label="IA"></button></div>
+      <h3 class="h">Disparo da 1ª mensagem</h3>
+      <p class="mut peq" style="margin:2px 0 12px">Você sobe a lista e aperta o botão. Sem o seu clique, nenhuma primeira mensagem sai. Os retornos (2º toque em diante) são automáticos.</p>
+      <div id="stDisp">${statusDisparo()}</div>
+      <div class="regras" style="margin-top:14px">
+        <label class="campo">Campanha<input id="campNome" placeholder="Ex.: Pizzarias · noite" list="camps" value="${esc(lsGet("piq_camp") || "")}"></label>
+        <label class="campo">Máximo por disparo<input type="number" min="1" max="100" id="limDisp" value="${c.limite_disparo || 15}"></label>
       </div>
-      <div class="prog"><div><b>${r.hoje.enviados}<small class="mut" style="font-size:13px"> / ${c.limite_dia}</small></b><span>enviadas hoje</span></div><div><b>${pe.fila || 0}</b><span>na fila</span></div><div><b>${(pe.em_contato || 0) + (pe.quente || 0)}</b><span>conversando</span></div><div><b style="color:var(--dono)">${pe.dono || 0}</b><span>donos</span></div></div>
+      <datalist id="camps">${[...new Set(S.leads.map((l) => l.campanha).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+      <label class="drop" id="drop"><input type="file" id="arq" accept=".csv,.txt" hidden><b>Solte o .csv do disparo aqui</b><span class="mut peq">ou clique para escolher. Se passar do máximo, os que sobrarem voltam num CSV para você.</span><code>nome;telefone;cidade\nPizzaria Bella;14999990000;Lençóis Paulista</code></label>
+      <div class="prog"><div><b>${r.hoje.enviados}</b><span>mensagens hoje</span></div><div><b>${r.hoje.retornos || 0}<small class="mut" style="font-size:13px"> / ${c.limite_dia}</small></b><span>retornos hoje</span></div><div><b>${(pe.em_contato || 0) + (pe.quente || 0)}</b><span>conversando</span></div><div><b style="color:var(--dono)">${pe.dono || 0}</b><span>donos</span></div></div>
       <h3 class="h" style="font-size:15px;margin-bottom:8px">Sequência de mensagens</h3>
       <p class="mut peq" style="margin:0 0 10px">Os toques param assim que o restaurante responde. Clique numa variável para colocar no texto. <b>{a|b}</b> sorteia uma das opções, para nenhum restaurante receber o texto idêntico.</p>
       <div class="toques">${SEQ.map((q, i) => {
@@ -573,22 +585,21 @@ function telaCampanhas() {
       <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="bt pri" id="salvaToques">Salvar sequência</button></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:16px">
-      <div class="folha cp"><h3 class="h">Regras de envio</h3>
-        <div class="regras" style="margin-top:10px">
-          <label class="campo">Por dia (máx.)<input type="number" min="0" max="300" class="rg" data-k="limite_dia" value="${c.limite_dia}"></label>
-          <label class="campo">Começa às (h)<input type="number" min="0" max="23" class="rg" data-k="hora_inicio" value="${c.hora_inicio}"></label>
-          <label class="campo">Para às (h)<input type="number" min="1" max="24" class="rg" data-k="hora_fim" value="${c.hora_fim}"></label>
+      <div class="folha cp"><h3 class="h">Automático</h3>
+        <div class="ia-sw" style="margin-top:10px"><span><b>Retornos automáticos</b><br><span class="mut peq">2º toque em diante, semanal e retomada</span></span><button class="tg ${c.disparo_ligado ? "on" : ""}" data-tg="disparo_ligado" aria-label="Retornos automáticos"></button></div>
+        <div class="ia-sw" style="margin-top:8px"><span><b>IA respondendo</b><br><span class="mut peq">responde quem escrever</span></span><button class="tg ${c.ia_ligada ? "on" : ""}" data-tg="ia_ligada" aria-label="IA"></button></div>
+        <p class="mut peq" style="margin:14px 0 4px"><b>Regras dos retornos</b> (a espera entre mensagens vale também para o seu disparo)</p>
+        <div class="regras" style="margin-top:6px">
+          <label class="campo">Retornos por dia (máx.)<input type="number" min="0" max="300" class="rg" data-k="limite_dia" value="${c.limite_dia}"></label>
+          <label class="campo">Começa às<input type="time" id="hIni" value="${hhmm(c.hora_inicio, c.min_inicio)}"></label>
+          <label class="campo">Para às<input type="time" id="hFim" value="${hhmm(c.hora_fim, c.min_fim)}"></label>
           <label class="campo">Espera mínima (s)<input type="number" min="20" class="rg" data-k="intervalo_min" value="${c.intervalo_min}"></label>
           <label class="campo">Espera máxima (s)<input type="number" min="20" class="rg" data-k="intervalo_max" value="${c.intervalo_max}"></label>
         </div>
         <div class="campo" style="margin-top:10px">Dias da semana<div class="dias" id="dias">${DIAS.map((d, i) => `<button type="button" data-d="${i}" class="${String(c.dias_semana).split(",").includes(String(i)) ? "on" : ""}">${d}</button>`).join("")}</div></div>
         <div class="ia-sw" style="margin-top:12px"><span><b>Resumo às 8h no seu WhatsApp</b><br><span class="mut peq">vai para o AVISO_NUMERO do .env</span></span><button class="tg ${c.resumo_diario ? "on" : ""}" data-tg="resumo_diario" aria-label="Resumo diário"></button></div>
         <button class="bt" style="width:100%;margin-top:12px" id="salvaRegras">Salvar regras</button>
-        <p class="mut peq" style="margin:10px 0 0">Número novo de WhatsApp: comece com 20 por dia e espera de 1 a 3 min. Suba aos poucos.</p></div>
-      <div class="folha cp"><h3 class="h">Subir lista</h3>
-        <label class="campo" style="margin-top:8px">Nome da campanha<input id="campNome" placeholder="Ex.: Lençóis · dezembro" value="${esc(lsGet("piq_camp") || "")}"></label>
-        <label class="drop" id="drop"><input type="file" id="arq" accept=".csv,.txt" hidden><b>Solte o .csv aqui</b><span class="mut peq">ou clique para escolher</span><code>nome;telefone;cidade\nPizzaria Bella;14999990000;Lençóis Paulista</code></label>
-        <p class="mut peq" style="margin:8px 0 0">Telefones repetidos ou que já estão no funil são pulados. Números sem WhatsApp vão para “Sem WhatsApp” na hora do envio.</p>
+        <p class="mut peq" style="margin:10px 0 0">Os retornos só saem nos dias e no horário acima. Telefones repetidos ou que já estão no funil são pulados na hora de subir a lista.</p>
         ${antigo ? `<button class="bt" style="width:100%;margin-top:12px" id="migra">Trazer ${antigo.length} do ProspectIQ antigo</button>` : ""}</div>
     </div>
   </div>`;
@@ -599,12 +610,12 @@ function telaCampanhas() {
     const tg = e.target.closest("[data-tg]"), v = e.target.closest("[data-var]"), d = e.target.closest("[data-d]");
     if (tg) {
       const k = tg.dataset.tg, val = !c[k];
-      if (k === "disparo_ligado" && val && !c.webhook_envio) { toast("Cole o webhook de envio na tela Webhook IA antes de ligar o disparo", true); return; }
+      if (k === "disparo_ligado" && val && !c.webhook_envio) { toast("Cole o webhook de envio na tela Webhook IA antes de ligar os retornos", true); return; }
       const corpo = { [k]: val };
-      const paraJunto = k === "ia_ligada" && !val && c.disparo_ligado && confirm("A IA vai parar de responder. Quer parar o disparo também?\n\nOK = para os dois\nCancelar = o disparo continua e as respostas caem em \"Para fazer\"");
+      const paraJunto = k === "ia_ligada" && !val && c.disparo_ligado && confirm("A IA vai parar de responder. Quer parar os retornos automáticos também?\n\nOK = para os dois\nCancelar = os retornos continuam e as respostas caem em \"Para fazer\"");
       if (paraJunto) corpo.disparo_ligado = false;
       S.cfg = await api("/api/config", { method: "PATCH", body: corpo }); S.resumo.config = S.cfg;
-      toast(paraJunto ? "IA e disparo parados" : { disparo_ligado: val ? "Disparo ligado" : "Disparo desligado", ia_ligada: val ? "IA respondendo" : "IA desligada: as respostas caem em Para fazer", resumo_diario: val ? "Resumo diário ligado" : "Resumo diário desligado" }[k]);
+      toast(paraJunto ? "IA e retornos parados" : { disparo_ligado: val ? "Retornos automáticos ligados" : "Retornos automáticos desligados", ia_ligada: val ? "IA respondendo" : "IA desligada: as respostas caem em Para fazer", resumo_diario: val ? "Resumo diário ligado" : "Resumo diário desligado" }[k]);
       telaCampanhas(); desenhaEstado();
     }
     if (v) { const ta = $(`[data-toque="${v.dataset.var}"]`), p = ta.selectionStart ?? ta.value.length; ta.value = ta.value.slice(0, p) + v.dataset.v + ta.value.slice(ta.selectionEnd ?? p); ta.focus(); ta.selectionStart = ta.selectionEnd = p + v.dataset.v.length; prev(); }
@@ -615,19 +626,60 @@ function telaCampanhas() {
       b.max_semanais = Number($("#maxSem").value); b.retomada_dias = Number($("#retDias").value);
       S.cfg = await api("/api/config", { method: "PATCH", body: b }); S.resumo.config = S.cfg; toast("Sequência salva");
     }
+    if (e.target.id === "dispIniciar") {
+      e.target.disabled = true;
+      const r = await api("/api/disparo/iniciar", { method: "POST" });
+      toast(`Disparo iniciado: ${r.liberados} restaurantes`); await carregaTudo(); atualizaDisparo(); ritmoRecarga();
+    }
+    if (e.target.id === "dispParar") {
+      e.target.disabled = true;
+      const r = await api("/api/disparo/parar", { method: "POST" });
+      toast(`Disparo parado. ${r.parados} continuam na fila.`); await carregaTudo(); atualizaDisparo();
+    }
     if (e.target.id === "salvaRegras") {
       const b = {}; document.querySelectorAll(".rg").forEach((i) => (b[i.dataset.k] = Number(i.value)));
       b.dias_semana = [...document.querySelectorAll("#dias .on")].map((x) => x.dataset.d).join(",");
+      const [hi, mi] = ($("#hIni").value || "09:00").split(":").map(Number), [hf, mf] = ($("#hFim").value || "18:00").split(":").map(Number);
+      Object.assign(b, { hora_inicio: hi, min_inicio: mi, hora_fim: hf === 0 && mf === 0 ? 24 : hf, min_fim: mf });
       if (!b.dias_semana) throw new Error("Escolha pelo menos um dia");
       S.cfg = await api("/api/config", { method: "PATCH", body: b }); S.resumo.config = S.cfg; toast("Regras salvas"); telaCampanhas();
     }
     if (e.target.id === "migra") await migraAntigo(antigo);
   });
+  $("#limDisp").onchange = tenta(async (e) => { S.cfg = await api("/api/config", { method: "PATCH", body: { limite_disparo: Number(e.target.value) } }); S.resumo.config = S.cfg; toast(`Máximo por disparo: ${S.cfg.limite_disparo}`); });
   const drop = $("#drop"), arq = $("#arq");
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("sobre"); };
   drop.ondragleave = () => drop.classList.remove("sobre");
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("sobre"); if (e.dataTransfer.files[0]) lerCsv(e.dataTransfer.files[0]); };
   arq.onchange = () => { if (arq.files[0]) lerCsv(arq.files[0]); arq.value = ""; };
+}
+function statusDisparo() {
+  const d = (S.resumo && S.resumo.disparo) || { fila: 0, enviando: 0 }, c = S.cfg || {};
+  const prox = d.proximo && new Date(d.proximo) > new Date() ? quando(d.proximo) : "em instantes";
+  if (d.enviando > 0) return `<div class="aviso" style="margin:0;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#EAF7F0;border-color:#BFE6D1;color:#0E5E37"><span><b>Enviando…</b> faltam ${d.enviando} · próxima ${prox}</span><button class="bt pq" id="dispParar">Parar</button></div>`;
+  if (d.fila > 0) return `<div class="aviso" style="margin:0;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--acao2);border-color:#C9D6FF;color:#1E3A8A"><span><b>${d.fila} na fila</b>, prontos para disparar${!c.webhook_envio ? " · falta o webhook de envio" : ""}</span><button class="bt pri" id="dispIniciar" ${c.webhook_envio ? "" : "disabled"}>Iniciar disparo (${d.fila})</button></div>`;
+  return `<div class="aviso" style="margin:0;background:var(--papel);border-color:var(--linha);color:var(--graf)">Fila vazia. Suba o CSV do disparo aqui embaixo.</div>`;
+}
+function atualizaDisparo() { const el = $("#stDisp"); if (el) el.innerHTML = statusDisparo(); }
+let ritmo = null;
+function ritmoRecarga() { // enquanto o disparo roda, atualiza a cada 8 s
+  clearInterval(ritmo);
+  ritmo = setInterval(async () => { if (document.hidden) return; try { await carregaTudo(); atualizaDisparo(); desenhaEstado(); } catch {} if (!(S.resumo && S.resumo.disparo && S.resumo.disparo.enviando)) clearInterval(ritmo); }, 8000);
+}
+function baixaCsv(nome, linhas) {
+  const q = (v) => { v = String(v == null ? "" : v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const txt = "\uFEFF" + ["nome;telefone;cidade;endereco", ...linhas.map((l) => [l.nome, l.telefone, l.cidade, l.endereco].map(q).join(";"))].join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/csv;charset=utf-8" })); a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+}
+function resultadoLista(r, camp) {
+  const sobra = r.sobra || [];
+  if (sobra.length) baixaCsv(`sobra-${(camp || "lista").replace(/[^\w-]+/g, "-").toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`, sobra);
+  const cheia = r.limite != null && r.naFila >= r.limite;
+  modal(`<h3 class="h">${r.inseridos ? `${r.inseridos} na fila do disparo` : "Nenhum entrou na fila"}</h3>
+    ${sobra.length ? `<div class="aviso" style="margin:0">${cheia ? `A fila já tem ${r.naFila} esperando o disparo (máximo ${r.limite}). Dispare antes de subir mais.` : `O máximo é ${r.limite} por disparo. Separei os ${r.inseridos} primeiros.`} Os outros <b>${sobra.length}</b> foram baixados num CSV para a próxima campanha.</div>` : ""}
+    <p class="mut" style="margin:0">${r.repetidos ? r.repetidos + " já estavam no funil ou repetidos no arquivo. " : ""}${r.invalidos.length ? r.invalidos.length + " sem telefone válido." : ""}</p>
+    ${sobra.length ? `<button type="button" class="bt" id="baixaDeNovo">Baixar o CSV de novo</button>` : ""}`, "Ok", async () => {});
+  const b = $("#baixaDeNovo"); if (b) b.onclick = () => baixaCsv(`sobra-${(camp || "lista").replace(/[^\w-]+/g, "-").toLowerCase()}.csv`, sobra);
 }
 const SEQ = [
   { k: "1", t: "1º toque", campo: "toque1" }, { k: "2", t: "2º toque", campo: "toque2" }, { k: "3", t: "3º toque", campo: "toque3" },
@@ -674,11 +726,12 @@ async function lerCsv(f) {
   const validos = itens.filter((i) => normTel(i.telefone));
   const camp = $("#campNome").value.trim(); lsSet("piq_camp", camp);
   modal(`<h3 class="h">Subir ${validos.length} restaurantes?</h3>
+    <p class="mut peq" style="margin:0">Entram na fila até ${(S.cfg && S.cfg.limite_disparo) || 15} por disparo. Se sobrar, você recebe um CSV com o resto.</p>
     <p class="mut" style="margin:0">${f.name} · ${itens.length} linhas · ${itens.length - validos.length} sem telefone válido${camp ? ` · campanha “${esc(camp)}”` : ""}</p>
-    <div class="hist" style="max-height:200px;background:#fff">${validos.slice(0, 6).map((i) => `<div class="peq"><b>${esc(i.nome || "Sem nome")}</b> · ${fmtTel(normTel(i.telefone))} · ${esc(i.cidade || "")}</div>`).join("")}${validos.length > 6 ? `<div class="mut peq">… e mais ${validos.length - 6}</div>` : ""}</div>`, "Subir para a fila", async () => {
+    <div class="hist" style="max-height:200px;background:#fff">${validos.slice(0, 6).map((i) => `<div class="peq"><b>${esc(i.nome || "Sem nome")}</b> · ${fmtTel(normTel(i.telefone))} · ${esc(i.cidade || "")}</div>`).join("")}${validos.length > 6 ? `<div class="mut peq">… e mais ${validos.length - 6}</div>` : ""}</div>`, "Subir lista", async () => {
     const r = await api("/api/leads/importar", { method: "POST", body: { campanha: camp, origem: "planilha", itens } });
-    toast(`${r.inseridos} na fila · ${r.repetidos} repetidos${r.invalidos.length ? " · " + r.invalidos.length + " inválidos" : ""}`);
     await carregaTudo(); desenha();
+    setTimeout(() => resultadoLista(r, camp), 50);
   });
 }
 async function migraAntigo(p) {
@@ -749,8 +802,8 @@ function telaBuscar() {
     const camp = $("#b_camp").value.trim(); lsSet("piq_camp", camp);
     const itens = [...S.buscaSel].map((i) => S.busca[i]).filter(Boolean).map((p) => ({ nome: p.nome, telefone: p.tel, cidade: p.cidade, endereco: p.end, categoria: p.tipo, nota_google: p.nota, avaliacoes: p.av, place_id: p.id }));
     const r = await api("/api/leads/importar", { method: "POST", body: { origem: "google", campanha: camp, itens } });
-    toast(`${r.inseridos} na fila${r.repetidos ? " · " + r.repetidos + " já estavam" : ""}`);
     S.buscaSel = new Set(); await carregaTudo(); telaBuscar();
+    resultadoLista(r, camp);
   });
 }
 
@@ -798,7 +851,7 @@ async function iniciar() {
   if (!S.token) return telaLogin();
   casca();
   $("#tela").innerHTML = `<div class="vazio">Carregando…</div>`;
-  try { await carregaTudo(); desenha(); }
+  try { await carregaTudo(); desenha(); if (S.resumo.disparo && S.resumo.disparo.enviando) ritmoRecarga(); }
   catch (e) { if (S.token) $("#tela").innerHTML = `<div class="aviso erro">Não consegui carregar: ${esc(e.message)}. <a href="#" onclick="location.reload()">Tentar de novo</a></div>`; }
 }
 setInterval(recarrega, 30000);
