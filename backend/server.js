@@ -451,6 +451,12 @@ app.post("/api/disparo/parar", painel, rota(async (req, res) => {
   res.json({ ok: true, parados: n });
 }));
 
+// "Limpar fila": apaga quem ainda não recebeu nenhuma mensagem (quem já foi contatado nunca é apagado aqui)
+app.post("/api/disparo/limpar", painel, rota(async (req, res) => {
+  const { headers } = await sbRaw("DELETE", "/prospec_leads?etapa=eq.fila&toques=eq.0", undefined, "return=minimal, count=exact");
+  res.json({ ok: true, apagados: Number(String(headers.get("content-range") || "").split("/")[1]) || 0 });
+}));
+
 // ---------- Botão "Disparar agora": manda na hora, sem esperar horário nem intervalo ----------
 app.post("/api/disparar", painel, rota(async (req, res) => {
   const cfg = await config();
