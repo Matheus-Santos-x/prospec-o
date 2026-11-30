@@ -84,7 +84,7 @@ function montaTexto(modelo, lead) {
   for (let i = 0; i < 5 && /\{[^{}]*\|[^{}]*\}/.test(s); i++) {
     s = s.replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => { const op = g.split("|"); return op[Math.floor(Math.random() * op.length)]; });
   }
-  return s.replace(/[ \t]+/g, " ").trim();
+  return s.replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
 }
 
 function igual(a, b) {
@@ -541,7 +541,7 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
       ? "QUEM COMEÇOU: nós. Últimas mensagens automáticas que enviamos para esse número:\n" + enviados.map((m, i) => `${i + 1}) ${data(m.criado_em)}: "${m.texto}"`).join("\n")
       : nossas > 0 ? "QUEM COMEÇOU: a pessoa chamou primeiro, e a conversa já está em andamento (veja o histórico)."
       : "QUEM COMEÇOU: a pessoa. ATENÇÃO: nós NUNCA mandamos mensagem para esse número. Se ela responder como se tivesse recebido algo nosso (ex.: \"vou passar pro responsável\"), estranhe com educação: diga que acha que não mandou mensagem antes e pergunte com quem fala e de qual estabelecimento.",
-    telLigacao ? `Telefone do Matheus para ligação (passe só se pedirem para ligar ou falar por telefone): ${fmtTel(telLigacao)}` : null,
+    telLigacao ? `Telefone para ligação com o nosso time (passe só se pedirem para ligar ou falar por telefone): ${fmtTel(telLigacao)}` : null,
     E.AGENDA_LINK ? `Link para marcar a reunião de 15 minutos (mande quando a pessoa topar a avaliação): ${E.AGENDA_LINK}` : null,
     `Agora: ${data(new Date())}`,
   ].filter(Boolean);
@@ -677,8 +677,10 @@ async function dispara(lead, cfg, forcar) {
     return "pulou";
   }
   const numero = lead.numero_wa || lead.telefone;
-  const texto = montaTexto(modelo, lead);
-  const env = await enviaTexto(numero, texto);
+  // uma linha com --- no texto do toque = manda o que vem depois como outra mensagem (2 balões)
+  const partes = montaTexto(modelo, lead).split(/\n\s*-{3,}\s*(?:\n|$)/).map((x) => x.trim()).filter(Boolean);
+  const texto = partes.join("\n\n");
+  const env = await enviaTexto(numero, partes[0]);
   if (!env.ok) {
     if (env.fora) { ultimoErro = env.erro; console.error("[disparo]", env.erro); return "fora"; }
     await registra(lead.id, "saida", "disparo", texto, { erro: env.erro });
@@ -689,6 +691,11 @@ async function dispara(lead, cfg, forcar) {
     return "pulou";
   }
   const numWa = normTel(String(env.jid || "").split("@")[0]) || numero; // o WhatsApp diz o número certo (com ou sem o 9)
+  for (const parte of partes.slice(1)) { // os próximos balões, com uma pausa de pessoa digitando
+    await new Promise((ok) => setTimeout(ok, rand(4000, 8000)));
+    const e2 = await enviaTexto(numWa, parte);
+    if (!e2.ok) console.error("[disparo] 2º balão não foi:", e2.erro);
+  }
   await registra(lead.id, "saida", "disparo", texto, { wa_id: env.id, toque: retomada ? 0 : n });
   await atualizaLead(lead, {
     ...(retomada ? { retomadas: n } : { toques: n }), etapa: lead.etapa === "fila" ? "em_contato" : lead.etapa,
