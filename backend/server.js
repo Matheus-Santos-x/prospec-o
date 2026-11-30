@@ -32,7 +32,7 @@ const ETAPAS = {
 };
 // etapas em que o disparo automático para de vez
 const PARADAS = ["dono", "reuniao", "fechado", "sem_interesse", "sem_resposta", "sem_whatsapp"];
-const CAMPOS_LEAD = "id,nome,telefone,numero_wa,cidade,endereco,categoria,origem,campanha,etapa,etapa_em,toques,retomadas,proximo_envio,ultimo_envio,respondeu_em,ultima_msg,ultima_msg_em,dono_nome,dono_telefone,precisa_voce,motivo,proximo_passo,responsavel,observacao,resumo_ia,erro_envio,nota_google,avaliacoes,criado_em,atualizado_em";
+const CAMPOS_LEAD = "id,nome,telefone,numero_wa,cidade,endereco,categoria,origem,campanha,etapa,etapa_em,toques,retomadas,liberado,proximo_envio,ultimo_envio,respondeu_em,ultima_msg,ultima_msg_em,dono_nome,dono_telefone,precisa_voce,motivo,proximo_passo,responsavel,observacao,resumo_ia,erro_envio,nota_google,avaliacoes,criado_em,atualizado_em";
 
 // ---------------------------------------------------------------------
 // utilidades
@@ -265,8 +265,14 @@ app.get("/api/resumo", painel, rota(async (req, res) => {
   ]);
   const whats = { configurado: !!(cfg && cfg.webhook_envio) };
   const porEtapa = Object.fromEntries(Object.keys(ETAPAS).map((k, i) => [k, etapas[i]]));
-  const followups = await contar(`/prospec_leads?etapa=in.(em_contato,quente)&proximo_envio=not.is.null`);
-  res.json({ hoje: { enviados: enviadosHoje, respostas: respostasHoje, donos: donosHoje }, porEtapa, tarefas, config: cfg, whats, followups, agora: t });
+  const [followups, liberados, retornosHoje, vencidos] = await Promise.all([
+    contar(`/prospec_leads?etapa=in.(em_contato,quente)&proximo_envio=not.is.null`),
+    contar("/prospec_leads?etapa=eq.fila&liberado=is.true"),
+    contar(`/prospec_mensagens?autor=eq.disparo&erro=is.null&or=(toque.gt.1,toque.eq.0)&criado_em=gte.${enc(t.inicio)}`),
+    contar(`/prospec_leads?etapa=in.(em_contato,quente)&proximo_envio=lte.${enc(agoraISO())}`),
+  ]);
+  const disparo = { fila: porEtapa.fila || 0, enviando: liberados, proximo: cfg && cfg.proximo_disparo };
+  res.json({ hoje: { enviados: enviadosHoje, respostas: respostasHoje, donos: donosHoje, retornos: retornosHoje }, porEtapa, tarefas, config: cfg, whats, followups, vencidos, disparo, agora: t });
 }));
 
 // ---------- leads ----------
@@ -298,19 +304,37 @@ function leadDeEntrada(it, origem, campanha) {
 app.post("/api/leads/importar", painel, rota(async (req, res) => {
   const itens = Array.isArray(req.body.itens) ? req.body.itens.slice(0, 3000) : [];
   const origem = ["google", "planilha", "manual", "antigo"].includes(req.body.origem) ? req.body.origem : "planilha";
-  const vistos = new Set(), novos = [], invalidos = [];
+  const vistos = new Set(), candidatos = [], invalidos = [];
+  let dupArquivo = 0;
   for (const it of itens) {
     const l = leadDeEntrada(it || {}, origem, req.body.campanha);
     if (!l.telefone) { invalidos.push(`${l.nome}: telefone inválido (${it && it.telefone ? it.telefone : "vazio"})`); continue; }
-    if (vistos.has(l.chave)) continue;
-    vistos.add(l.chave); novos.push(l);
+    if (vistos.has(l.chave)) { dupArquivo++; continue; }
+    vistos.add(l.chave); candidatos.push({ l, it });
   }
+  // quem já está no funil não entra de novo
+  const ja = new Set();
+  for (let i = 0; i < candidatos.length; i += 150) {
+    const ch = candidatos.slice(i, i + 150).map((c) => c.l.chave).join(",");
+    ((await sb("GET", `/prospec_leads?chave=in.(${ch})&select=chave`)) || []).forEach((x) => ja.add(x.chave));
+  }
+  const novos = candidatos.filter((c) => !ja.has(c.l.chave));
+  // lista para disparo (CSV/Google): só cabe o limite por disparo; o resto volta num CSV
+  let cabem = novos.length, naFila = 0, limite = null;
+  if (["planilha", "google"].includes(origem)) {
+    const cfg = await config();
+    limite = cfg.limite_disparo || 15;
+    naFila = await contar("/prospec_leads?etapa=eq.fila");
+    cabem = Math.max(0, limite - naFila);
+  }
+  const entram = novos.slice(0, cabem), sobra = novos.slice(cabem).map((c) => c.it);
   let inseridos = 0;
-  for (let i = 0; i < novos.length; i += 500) {
-    const r = await sb("POST", "/prospec_leads?on_conflict=chave&select=id", novos.slice(i, i + 500), "resolution=ignore-duplicates,return=representation");
+  for (let i = 0; i < entram.length; i += 500) {
+    const base = Date.now();
+    const r = await sb("POST", "/prospec_leads?on_conflict=chave&select=id", entram.slice(i, i + 500).map((c, k) => ({ ...c.l, criado_em: new Date(base + i + k).toISOString() })), "resolution=ignore-duplicates,return=representation"); // mantém a ordem do CSV
     inseridos += (r || []).length;
   }
-  res.json({ inseridos, repetidos: itens.length - invalidos.length - inseridos, invalidos });
+  res.json({ inseridos, repetidos: ja.size + dupArquivo, invalidos, sobra, limite, naFila });
 }));
 
 app.post("/api/leads", painel, rota(async (req, res) => {
@@ -340,7 +364,7 @@ app.patch("/api/leads/:id", painel, rota(async (req, res) => {
   }
   if ("dono_telefone" in patch && patch.dono_telefone) patch.dono_telefone = normTel(patch.dono_telefone) || patch.dono_telefone;
   // voltar para a fila = começa os toques do zero
-  if (patch.etapa === "fila" && lead.etapa !== "fila") Object.assign(patch, { toques: 0, retomadas: 0, respondeu_em: null, proximo_envio: null, erro_envio: null });
+  if (patch.etapa === "fila" && lead.etapa !== "fila") Object.assign(patch, { toques: 0, retomadas: 0, respondeu_em: null, proximo_envio: null, erro_envio: null, liberado: false });
   if (PARADAS.includes(patch.etapa)) patch.proximo_envio = null;
   const novo = await atualizaLead(lead, patch);
   if (patch.etapa && patch.etapa !== lead.etapa) await registra(lead.id, "evento", "sistema", `Você moveu para ${ETAPAS[patch.etapa]}`);
@@ -377,7 +401,7 @@ app.patch("/api/config", painel, rota(async (req, res) => {
   const b = req.body || {}, p = {};
   const int = (k, a, z) => { if (k in b) { const n = Math.round(Number(b[k])); if (!Number.isFinite(n) || n < a || n > z) throw Object.assign(new Error(`Valor inválido: ${k}`), { status: 400 }); p[k] = n; } };
   ["disparo_ligado", "ia_ligada", "resumo_diario"].forEach((k) => { if (k in b) p[k] = !!b[k]; });
-  int("limite_dia", 0, 300); int("hora_inicio", 0, 23); int("hora_fim", 1, 24); int("intervalo_min", 20, 3600); int("intervalo_max", 20, 7200); int("max_semanais", 0, 104); int("retomada_dias", 1, 30);
+  int("limite_dia", 0, 300); int("hora_inicio", 0, 23); int("hora_fim", 1, 24); int("intervalo_min", 20, 3600); int("intervalo_max", 20, 7200); int("max_semanais", 0, 104); int("limite_disparo", 1, 100); int("min_inicio", 0, 59); int("min_fim", 0, 59); int("retomada_dias", 1, 30);
   ["toque1", "toque2", "toque3", "toque4", "toque5", "toque_semanal", "toque_retomada"].forEach((k) => { if (k in b) p[k] = txt(b[k], 1500); });
   if ("cadencia" in b) {
     const c = String(b.cadencia).split(",").map((x) => Math.round(Number(x)));
@@ -393,7 +417,7 @@ app.patch("/api/config", painel, rota(async (req, res) => {
   const atual = await config();
   const f = { ...atual, ...p };
   if (f.intervalo_max < f.intervalo_min) p.intervalo_max = f.intervalo_min;
-  if (f.hora_fim <= f.hora_inicio) return res.status(400).json({ erro: "O horário de fim tem que ser depois do início" });
+  if (f.hora_fim * 60 + (f.min_fim || 0) <= f.hora_inicio * 60 + (f.min_inicio || 0)) return res.status(400).json({ erro: "O horário de fim tem que ser depois do início" });
   if (p.disparo_ligado && !f.toque1) return res.status(400).json({ erro: "Escreva o 1º toque antes de ligar o disparo" });
   const r = await sb("PATCH", "/prospec_config?id=eq.1", p, "return=representation");
   if (p.disparo_ligado === true && !atual.disparo_ligado) setTimeout(tick, 1500);
@@ -410,6 +434,37 @@ app.post("/api/envio/teste", painel, rota(async (req, res) => {
     if (!r.ok) return res.status(400).json({ erro: `${fmtTel(n)}: ${r.erro}` });
   }
   res.json({ ok: true, para: ns.map(fmtTel).join(" e ") });
+}));
+
+// ---------- Disparo manual da 1ª mensagem: você inicia, o backend manda um a um ----------
+app.post("/api/disparo/iniciar", painel, rota(async (req, res) => {
+  const cfg = await config();
+  if (!cfg.webhook_envio) return res.status(400).json({ erro: "Cole o webhook de envio na tela Webhook IA primeiro" });
+  const n = await patchConta("/prospec_leads?etapa=eq.fila&liberado=is.false&telefone=not.is.null", { liberado: true });
+  if (!n) return res.status(400).json({ erro: "A fila está vazia. Suba um CSV primeiro." });
+  await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: null }, "return=minimal");
+  setTimeout(tick, 1000);
+  res.json({ ok: true, liberados: n });
+}));
+app.post("/api/disparo/parar", painel, rota(async (req, res) => {
+  const n = await patchConta("/prospec_leads?etapa=eq.fila&liberado=is.true", { liberado: false });
+  res.json({ ok: true, parados: n });
+}));
+
+// ---------- Botão "Disparar agora": manda na hora, sem esperar horário nem intervalo ----------
+app.post("/api/disparar", painel, rota(async (req, res) => {
+  const cfg = await config();
+  if (!cfg.webhook_envio) return res.status(400).json({ erro: "Cole o webhook de envio na tela Webhook IA primeiro" });
+  let lead = req.body && req.body.lead_id ? await sbUm(`/prospec_leads?id=eq.${enc(req.body.lead_id)}&select=*`) : await proximoLead();
+  if (!lead && !(req.body && req.body.lead_id)) lead = await sbUm("/prospec_leads?etapa=in.(fila,em_contato,quente)&telefone=not.is.null&order=proximo_envio.asc.nullsfirst&limit=1&select=*");
+  if (!lead) return res.status(400).json({ erro: "Não tem nenhum restaurante na fila" });
+  if (!["fila", "em_contato", "quente"].includes(lead.etapa)) return res.status(400).json({ erro: `${lead.nome} está em "${ETAPAS[lead.etapa]}". Mude para Na fila ou Em contato para enviar.` });
+  ultimoErro = "";
+  const r = await dispara(lead, cfg, true);
+  if (r === "fora") return res.status(400).json({ erro: `O envio falhou: ${ultimoErro}` });
+  const depois = await sbUm(`/prospec_leads?id=eq.${lead.id}&select=nome,etapa,erro_envio`);
+  if (r !== "enviou") return res.status(400).json({ erro: `${lead.nome}: ${depois && depois.erro_envio ? depois.erro_envio : "não enviou (" + ETAPAS[depois ? depois.etapa : lead.etapa] + ")"}` });
+  res.json({ ok: true, nome: lead.nome });
 }));
 
 // ---------- Google (Buscar contatos) ----------
@@ -473,13 +528,21 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
 
   const enviados = ((await sb("GET", `/prospec_mensagens?lead_id=eq.${lead.id}&autor=eq.disparo&erro=is.null&select=texto,criado_em&order=criado_em.desc&limit=4`)) || []).reverse();
   const data = (d) => new Date(d).toLocaleString("pt-BR", { timeZone: FUSO, weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const nossas = await contar(`/prospec_mensagens?lead_id=eq.${lead.id}&direcao=eq.saida`);
+  const avs = numerosAviso(), telLigacao = avs.length ? avs[Math.floor(Math.random() * avs.length)] : null;
   const linhas = [
-    `Restaurante: ${lead.nome}${lead.cidade ? " · " + lead.cidade : ""}`,
+    `Restaurante: ${lead.nome}${lead.cidade ? " · " + lead.cidade : ""}${lead.categoria ? " (" + lead.categoria + ")" : ""}`,
+    lead.campanha ? `Campanha: ${lead.campanha}` : null,
     `Etapa no funil: ${ETAPAS[lead.etapa] || lead.etapa}`,
     lead.dono_nome || lead.dono_telefone ? `Dono já informado: ${lead.dono_nome || "sem nome"} ${fmtTel(lead.dono_telefone || "")}`.trim() : "Dono: ainda não sabemos quem é",
     lead.resumo_ia ? `O que já sabemos: ${lead.resumo_ia}` : null,
     lead.observacao ? `Anotação do Matheus: ${lead.observacao}` : null,
-    enviados.length ? "Últimas mensagens automáticas que enviamos para esse número (foram enviadas por nós):\n" + enviados.map((m, i) => `${i + 1}) ${data(m.criado_em)}: "${m.texto}"`).join("\n") : "Nós não mandamos mensagem antes: foi o restaurante que chamou primeiro.",
+    enviados.length
+      ? "QUEM COMEÇOU: nós. Últimas mensagens automáticas que enviamos para esse número:\n" + enviados.map((m, i) => `${i + 1}) ${data(m.criado_em)}: "${m.texto}"`).join("\n")
+      : nossas > 0 ? "QUEM COMEÇOU: a pessoa chamou primeiro, e a conversa já está em andamento (veja o histórico)."
+      : "QUEM COMEÇOU: a pessoa. ATENÇÃO: nós NUNCA mandamos mensagem para esse número. Se ela responder como se tivesse recebido algo nosso (ex.: \"vou passar pro responsável\"), estranhe com educação: diga que acha que não mandou mensagem antes e pergunte com quem fala e de qual estabelecimento.",
+    telLigacao ? `Telefone do Matheus para ligação (passe só se pedirem para ligar ou falar por telefone): ${fmtTel(telLigacao)}` : null,
+    E.AGENDA_LINK ? `Link para marcar a reunião de 15 minutos (mande quando a pessoa topar a avaliação): ${E.AGENDA_LINK}` : null,
     `Agora: ${data(new Date())}`,
   ].filter(Boolean);
   res.json({ responder, lead_id: lead.id, etapa: lead.etapa, nome: lead.nome, contexto: linhas.join("\n") });
@@ -582,18 +645,19 @@ async function talvezResumo(cfg) {
   await avisar(`☀️ *Bom dia! Resumo do ProspectIQ*\nOntem: ${env} enviados · ${resp} responderam · ${donos} contatos de dono\nNa fila: ${fila}\n${lista ? "\n*Para fazer:*\n" + lista : "\nNada pendente com você."}`);
 }
 
-async function proximoLead() {
-  const agora = enc(agoraISO());
-  const f = await sbUm(`/prospec_leads?etapa=in.(em_contato,quente)&telefone=not.is.null&proximo_envio=lte.${agora}&order=proximo_envio.asc&limit=1&select=*`);
-  if (f) return f;
-  return sbUm(`/prospec_leads?etapa=eq.fila&telefone=not.is.null&or=(proximo_envio.is.null,proximo_envio.lte.${agora})&order=criado_em.asc&limit=1&select=*`);
-}
+// 1ª mensagem: só quem você liberou no "Iniciar disparo" (a qualquer hora)
+const proximoNovo = () => sbUm(`/prospec_leads?etapa=eq.fila&liberado=is.true&telefone=not.is.null&order=criado_em.asc,id.asc&limit=1&select=*`);
+// retornos (2º toque em diante, semanal, retomada): automáticos
+const proximoRetorno = () => sbUm(`/prospec_leads?etapa=in.(em_contato,quente)&telefone=not.is.null&proximo_envio=lte.${enc(agoraISO())}&order=proximo_envio.asc&limit=1&select=*`);
+async function proximoLead() { return (await proximoNovo()) || (await proximoRetorno()); }
 
 // devolve: "enviou" | "pulou" | "fora" (Evolution fora do ar)
-async function dispara(lead, cfg) {
+let ultimoErro = "";
+async function dispara(lead, cfg, forcar) {
   const fresco = await sbUm(`/prospec_leads?id=eq.${lead.id}&select=*`);
   if (!fresco || !["fila", "em_contato", "quente"].includes(fresco.etapa)) return "pulou";
-  if (fresco.proximo_envio && new Date(fresco.proximo_envio) > new Date()) return "pulou"; // respondeu enquanto isso
+  if (!forcar && fresco.etapa === "fila" && !fresco.liberado) return "pulou"; // 1ª mensagem só com o seu clique
+  if (!forcar && fresco.proximo_envio && new Date(fresco.proximo_envio) > new Date()) return "pulou"; // respondeu enquanto isso
   lead = fresco;
   const lim = cfg.max_semanais > 0 ? cfg.max_semanais : Infinity; // 0 = sem limite
   const retomada = !!lead.respondeu_em; // já conversou e sumiu
@@ -616,7 +680,7 @@ async function dispara(lead, cfg) {
   const texto = montaTexto(modelo, lead);
   const env = await enviaTexto(numero, texto);
   if (!env.ok) {
-    if (env.fora) { console.error("[disparo]", env.erro); return "fora"; }
+    if (env.fora) { ultimoErro = env.erro; console.error("[disparo]", env.erro); return "fora"; }
     await registra(lead.id, "saida", "disparo", texto, { erro: env.erro });
     // número sem WhatsApp, ou 2ª falha seguida no mesmo número → Sem WhatsApp
     const semWa = /exists|not.*whatsapp|n[aã]o.*whatsapp|jid/i.test(env.erro) || !!lead.erro_envio;
@@ -625,10 +689,10 @@ async function dispara(lead, cfg) {
     return "pulou";
   }
   const numWa = normTel(String(env.jid || "").split("@")[0]) || numero; // o WhatsApp diz o número certo (com ou sem o 9)
-  await registra(lead.id, "saida", "disparo", texto, { wa_id: env.id });
+  await registra(lead.id, "saida", "disparo", texto, { wa_id: env.id, toque: retomada ? 0 : n });
   await atualizaLead(lead, {
     ...(retomada ? { retomadas: n } : { toques: n }), etapa: lead.etapa === "fila" ? "em_contato" : lead.etapa,
-    numero_wa: numWa, ultimo_envio: agoraISO(), erro_envio: null,
+    numero_wa: numWa, ultimo_envio: agoraISO(), erro_envio: null, liberado: false,
     proximo_envio: emSeg(proxDias * 86400), ultima_msg: texto.slice(0, 300), ultima_msg_em: agoraISO(),
   });
   // já deixa a base do n8n pronta para a resposta (não mexe se você pausou)
@@ -643,25 +707,31 @@ async function tick() {
     const cfg = await config();
     if (!cfg) return;
     await talvezResumo(cfg).catch((e) => console.error("[resumo]", e.message));
-    if (!cfg.disparo_ligado || !cfg.webhook_envio) return;
-    const t = agoraSP();
-    const dias = String(cfg.dias_semana || "").split(",").map(Number);
-    if (!dias.includes(t.dow) || t.hora < cfg.hora_inicio || t.hora >= cfg.hora_fim) return;
+    if (!cfg.webhook_envio) return;
     if (cfg.proximo_disparo && new Date(cfg.proximo_disparo) > new Date()) return;
-    const hoje = await contar(`/prospec_mensagens?autor=eq.disparo&erro=is.null&criado_em=gte.${enc(t.inicio)}`);
-    if (hoje >= cfg.limite_dia) return;
-    // trava: só quem conseguir mudar o proximo_disparo segue
+    // 1) você iniciou um disparo: manda a 1ª mensagem, um por vez, a qualquer hora
+    let lead = await proximoNovo();
+    // 2) sem disparo rodando: retornos automáticos, só no horário e até o teto do dia
+    if (!lead && cfg.disparo_ligado) {
+      const t = agoraSP();
+      const dias = String(cfg.dias_semana || "").split(",").map(Number);
+      const agoraMin = t.hora * 60 + t.minuto, iniMin = cfg.hora_inicio * 60 + (cfg.min_inicio || 0), fimMin = cfg.hora_fim * 60 + (cfg.min_fim || 0);
+      if (dias.includes(t.dow) && agoraMin >= iniMin && agoraMin < fimMin) {
+        const feitos = await contar(`/prospec_mensagens?autor=eq.disparo&erro=is.null&or=(toque.gt.1,toque.eq.0)&criado_em=gte.${enc(t.inicio)}`);
+        if (feitos < cfg.limite_dia) lead = await proximoRetorno();
+      }
+    }
+    if (!lead) return;
+    // trava: só quem conseguir mudar o proximo_disparo segue (várias réplicas)
     const espera = rand(cfg.intervalo_min || 60, cfg.intervalo_max || 180);
     if (!(await patchConta(`/prospec_config?id=eq.1&or=(proximo_disparo.is.null,proximo_disparo.lte.${enc(agoraISO())})`, { proximo_disparo: emSeg(espera) }))) return;
-    const lead = await proximoLead();
-    if (!lead) { await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: emSeg(60) }, "return=minimal"); return; }
     const r = await dispara(lead, cfg);
-    if (r === "pulou") await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: emSeg(8) }, "return=minimal");
+    if (r === "pulou") await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: emSeg(5) }, "return=minimal");
     if (r === "fora") {
       console.error("[disparo] envio pelo n8n falhou (webhook/Evolution). Tento de novo em 10 min.");
       await sb("PATCH", "/prospec_config?id=eq.1", { proximo_disparo: emSeg(600) }, "return=minimal");
     }
-    if (r === "enviou") console.log(`[disparo] ${lead.respondeu_em ? "retomada" : "toque " + ((lead.toques || 0) + 1)} → ${lead.nome} · próximo em ${espera}s`);
+    if (r === "enviou") console.log(`[disparo] ${lead.etapa === "fila" ? "1ª mensagem" : lead.respondeu_em ? "retomada" : "toque " + ((lead.toques || 0) + 1)} → ${lead.nome} · próximo em ${espera}s`);
   } catch (e) {
     console.error("[disparo]", e.message, e.detalhe ? JSON.stringify(e.detalhe) : "");
   } finally {
