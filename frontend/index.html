@@ -182,6 +182,16 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--papel);padding:6px 
 @media(max-width:760px){.app{grid-template-columns:1fr}.lado{position:fixed;left:0;width:240px;transform:translateX(-100%);transition:transform .2s}.lado.aberto{transform:none}
   .ham{display:inline-flex}main{padding:16px}.prog{grid-template-columns:1fr 1fr}.regras,.liga,.g2{grid-template-columns:1fr}.busca{width:100%}.topo h1{font-size:24px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.fl-ver{margin-top:8px;background:none;border:0;padding:4px 2px;color:var(--acao,#2453E6);font:inherit;font-weight:600;cursor:pointer}
+.fl-grade{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.fl-card{border:1px solid var(--linha,#E2E6EE);border-radius:10px;background:#fff;display:flex;flex-direction:column;min-width:0}
+.fl-h{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--linha,#E2E6EE)}
+.fl-h span{font-weight:700;color:var(--graf,#555)}
+.fl-lista{max-height:320px;overflow:auto;padding:4px}
+.fl-it{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px;cursor:pointer;font:inherit}
+.fl-it:hover,.fl-it:focus-visible{background:var(--papel,#F3F5F9)}
+.fl-n{font-weight:600}.fl-s{font-size:12.5px;color:var(--graf,#666)}.fl-t{font-size:12px;color:var(--graf,#777)}.fl-e{font-size:12px;color:#B42318}
+@media (max-width:640px){.fl-grade{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -626,6 +636,8 @@ function telaCampanhas() {
       b.max_semanais = Number($("#maxSem").value); b.retomada_dias = Number($("#retDias").value);
       S.cfg = await api("/api/config", { method: "PATCH", body: b }); S.resumo.config = S.cfg; toast("Sequência salva");
     }
+    if (e.target.id === "verFila") { S.verFila = !S.verFila; atualizaDisparo(); return; }
+    const fi = e.target.closest && e.target.closest("[data-ficha]"); if (fi) { abreFicha(fi.dataset.ficha); return; }
     if (e.target.id === "dispIniciar") {
       e.target.disabled = true;
       const r = await api("/api/disparo/iniciar", { method: "POST" });
@@ -653,7 +665,11 @@ function telaCampanhas() {
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("sobre"); if (e.dataTransfer.files[0]) lerCsv(e.dataTransfer.files[0]); };
   arq.onchange = () => { if (arq.files[0]) lerCsv(arq.files[0]); arq.value = ""; };
 }
-function statusDisparo() {
+function statusDisparo() { const t = statusDisparoTopo(), L = S.leads || [];
+  const tem = L.some((l) => l.etapa === "fila" || l.ultimo_envio || l.etapa === "sem_whatsapp");
+  return t + (tem ? `<button type="button" class="fl-ver" id="verFila">${S.verFila ? "Esconder fila ▴" : "Ver fila e enviados ▾"}</button>${S.verFila ? listaFila() : ""}` : "");
+}
+function statusDisparoTopo() {
   const d = (S.resumo && S.resumo.disparo) || { fila: 0, enviando: 0 }, c = S.cfg || {};
   const prox = d.proximo && new Date(d.proximo) > new Date() ? quando(d.proximo) : "em instantes";
   if (d.enviando > 0) return `<div class="aviso" style="margin:0;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#EAF7F0;border-color:#BFE6D1;color:#0E5E37"><span><b>Enviando…</b> faltam ${d.enviando} · próxima ${prox}</span><button class="bt pq" id="dispParar">Parar</button></div>`;
@@ -661,6 +677,21 @@ function statusDisparo() {
   return `<div class="aviso" style="margin:0;background:var(--papel);border-color:var(--linha);color:var(--graf)">Fila vazia. Suba o CSV do disparo aqui embaixo.</div>`;
 }
 function atualizaDisparo() { const el = $("#stDisp"); if (el) el.innerHTML = statusDisparo(); }
+function telBr(t) { t = String(t || "").replace(/\D/g, ""); return t.length >= 10 ? `(${t.slice(0, 2)}) ${t.slice(2, -4)}-${t.slice(-4)}` : t; }
+function listaFila() { // os dois cards: quem está na fila e quem já recebeu a 1ª mensagem
+  const L = S.leads || [];
+  const fila = L.filter((l) => l.etapa === "fila").sort((a, b) => String(a.criado_em).localeCompare(String(b.criado_em)));
+  const env = L.filter((l) => l.etapa !== "fila" && ((l.toques || 0) >= 1 || l.etapa === "sem_whatsapp") && l.ultimo_envio || l.etapa === "sem_whatsapp")
+    .sort((a, b) => String(b.ultimo_envio || b.atualizado_em).localeCompare(String(a.ultimo_envio || a.atualizado_em))).slice(0, 60);
+  const item = (l, lado) => `<button type="button" class="fl-it" data-ficha="${l.id}">
+      <span class="fl-n">${esc(l.nome || "Sem nome")}</span>
+      <span class="fl-s">${telBr(l.telefone)}${l.campanha ? " · " + esc(l.campanha) : ""}</span>
+      ${lado === "fila" ? (l.erro_envio ? `<span class="fl-e">erro: ${esc(String(l.erro_envio).slice(0, 80))}</span>` : l.liberado ? `<span class="fl-t">aguardando a vez</span>` : `<span class="fl-t">esperando você iniciar</span>`)
+        : l.etapa === "sem_whatsapp" ? `<span class="fl-e">sem WhatsApp</span>` : `<span class="fl-t">${l.respondeu_em ? "<b>respondeu</b> · " : ""}${(l.toques || 1)}º toque · ${quando(l.ultimo_envio)}</span>`}
+    </button>`;
+  const card = (t, n, arr, lado, vazio) => `<div class="fl-card"><div class="fl-h"><b>${t}</b><span>${n}</span></div><div class="fl-lista">${arr.length ? arr.map((l) => item(l, lado)).join("") : `<p class="mut" style="margin:8px 2px">${vazio}</p>`}</div></div>`;
+  return `<div class="fl-grade">${card("Na fila", fila.length, fila, "fila", "Ninguém na fila.")}${card("Enviados", env.length, env, "env", "Nenhuma 1ª mensagem enviada ainda.")}</div>`;
+}
 let ritmo = null;
 function ritmoRecarga() { // enquanto o disparo roda, atualiza a cada 8 s
   clearInterval(ritmo);
