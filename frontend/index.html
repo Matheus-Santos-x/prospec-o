@@ -191,6 +191,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--papel);padding:6px 
 .fl-it{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px;cursor:pointer;font:inherit}
 .fl-it:hover,.fl-it:focus-visible{background:var(--papel,#F3F5F9)}
 .fl-n{font-weight:600}.fl-s{font-size:12.5px;color:var(--graf,#666)}.fl-t{font-size:12px;color:var(--graf,#777)}.fl-e{font-size:12px;color:#B42318}
+.fl-limpa{color:#B42318}
 @media (max-width:640px){.fl-grade{grid-template-columns:1fr}}
 </style>
 </head>
@@ -636,6 +637,14 @@ function telaCampanhas() {
       b.max_semanais = Number($("#maxSem").value); b.retomada_dias = Number($("#retDias").value);
       S.cfg = await api("/api/config", { method: "PATCH", body: b }); S.resumo.config = S.cfg; toast("Sequência salva");
     }
+    if (e.target.id === "limpaFila") {
+      const nf = (S.leads || []).filter((l) => l.etapa === "fila").length;
+      modal(`<h3 class="h">Limpar a fila?</h3><p style="margin:0">Os <b>${nf}</b> restaurantes que ainda não receberam mensagem saem do sistema. Quem já foi contatado continua no funil.</p><p class="mut" style="margin:0">Se quiser usar essa lista depois, é só subir o CSV de novo.</p>`, "Limpar fila", async () => {
+        const r = await api("/api/disparo/limpar", { method: "POST" });
+        toast(`Fila limpa: ${r.apagados} removidos`); await carregaTudo(); atualizaDisparo(); desenhaEstado();
+      });
+      return;
+    }
     if (e.target.id === "verFila") { S.verFila = !S.verFila; atualizaDisparo(); return; }
     const fi = e.target.closest && e.target.closest("[data-ficha]"); if (fi) { abreFicha(fi.dataset.ficha); return; }
     if (e.target.id === "dispIniciar") {
@@ -667,7 +676,8 @@ function telaCampanhas() {
 }
 function statusDisparo() { const t = statusDisparoTopo(), L = S.leads || [];
   const tem = L.some((l) => l.etapa === "fila" || l.ultimo_envio || l.etapa === "sem_whatsapp");
-  return t + (tem ? `<button type="button" class="fl-ver" id="verFila">${S.verFila ? "Esconder fila ▴" : "Ver fila e enviados ▾"}</button>${S.verFila ? listaFila() : ""}` : "");
+  const nf = L.filter((l) => l.etapa === "fila").length;
+  return t + (tem ? `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><button type="button" class="fl-ver" id="verFila">${S.verFila ? "Esconder fila ▴" : "Ver fila e enviados ▾"}</button>${nf ? `<button type="button" class="fl-ver fl-limpa" id="limpaFila">Limpar fila (${nf})</button>` : ""}</div>${S.verFila ? listaFila() : ""}` : "");
 }
 function statusDisparoTopo() {
   const d = (S.resumo && S.resumo.disparo) || { fila: 0, enviando: 0 }, c = S.cfg || {};
