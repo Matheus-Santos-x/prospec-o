@@ -571,7 +571,7 @@ function telaCampanhas() {
       <label class="drop" id="drop"><input type="file" id="arq" accept=".csv,.txt" hidden><b>Solte o .csv do disparo aqui</b><span class="mut peq">ou clique para escolher. Se passar do máximo, os que sobrarem voltam num CSV para você.</span><code>nome;telefone;cidade\nPizzaria Bella;14999990000;Lençóis Paulista</code></label>
       <div class="prog"><div><b>${r.hoje.enviados}</b><span>mensagens hoje</span></div><div><b>${r.hoje.retornos || 0}<small class="mut" style="font-size:13px"> / ${c.limite_dia}</small></b><span>retornos hoje</span></div><div><b>${(pe.em_contato || 0) + (pe.quente || 0)}</b><span>conversando</span></div><div><b style="color:var(--dono)">${pe.dono || 0}</b><span>donos</span></div></div>
       <h3 class="h" style="font-size:15px;margin-bottom:8px">Sequência de mensagens</h3>
-      <p class="mut peq" style="margin:0 0 10px">Os toques param assim que o restaurante responde. Clique numa variável para colocar no texto. <b>{a|b}</b> sorteia uma das opções, para nenhum restaurante receber o texto idêntico.</p>
+      <p class="mut peq" style="margin:0 0 10px">Os toques param assim que o restaurante responde. Clique numa variável para colocar no texto. <b>{a|b}</b> sorteia uma das opções, para nenhum restaurante receber o texto idêntico. Uma linha só com <b>---</b> divide em duas mensagens separadas.</p>
       <div class="toques">${SEQ.map((q, i) => {
         const cad = cadenciaDe(c);
         const quando = q.k === "1" ? "primeira mensagem"
@@ -691,7 +691,7 @@ function exemplo(t) {
   const h = new Date().getHours();
   let s = t.replace(/\{\s*sauda[cç][aã]o\s*\}/gi, h < 12 ? "bom dia" : h < 18 ? "boa tarde" : "boa noite").replace(/\{\s*restaurante\s*\}/gi, "Pizzaria Bella Massa").replace(/\{\s*cidade\s*\}/gi, "Lençóis Paulista");
   for (let i = 0; i < 5; i++) s = s.replace(/\{([^{}]*\|[^{}]*)\}/g, (_, g) => g.split("|")[0]);
-  return s;
+  return s.replace(/\n\s*-{3,}\s*(\n|$)/g, "\n\n⤵ (outra mensagem, uns segundos depois)\n\n");
 }
 function parseCsv(texto) {
   texto = texto.replace(/^﻿/, "");
