@@ -504,6 +504,29 @@ app.get("/api/places/photo", painel, rota(async (req, res) => {
 
 // 1) Chegou mensagem do restaurante (já juntada). Registra, para os toques e
 //    devolve o contexto para o prompt + se a IA deve responder.
+// ---------------------------------------------------------------------
+// TRAVA ANTI-ROBÔ: quando do outro lado também tem um robô, as duas IAs ficam
+// se respondendo sem parar e o número toma bloqueio. Aqui a gente percebe e para.
+//   ignora   → menu ou saudação automática ("digite 1", "seja bem-vindo"): não responde, segue ativa
+//   bloqueia → mandou a mesma mensagem de novo, ou a IA já respondeu 8x em 5 min: pausa a IA e te avisa
+// ---------------------------------------------------------------------
+const ROBO_MENU = /\b(digite|escolha uma opcao|selecione uma opcao|mensagem automatica|resposta automatica|atendimento automatico|obrigad[oa] por entrar em contato|agradecemos (o|seu) contato|em breve retornaremos|retornaremos em breve|seja bem vindo|bem vindo a|bem vindo ao)\b/;
+const roboNorm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+const roboFrases = (t) => String(t || "").split(/\n+/).map(roboNorm).filter((l) => l.length >= 15);
+async function travaRobo(lead, texto) {
+  const desde = new Date(Date.now() - 6 * 3600e3).toISOString();
+  const hist = (await sb("GET", `/prospec_mensagens?lead_id=eq.${lead.id}&criado_em=gte.${enc(desde)}&select=direcao,autor,texto,criado_em&order=criado_em.desc&limit=30`)) || [];
+  // 1) repetida: alguma frase (15+ letras) desta mensagem já veio nas últimas 3 mensagens dele
+  const antes = new Set(hist.filter((m) => m.direcao === "entrada").slice(0, 3).flatMap((m) => roboFrases(m.texto)));
+  if (roboFrases(texto).some((f) => antes.has(f))) return { acao: "bloqueia", motivo: "mandou a mesma mensagem de novo" };
+  // 2) ritmo: a IA já respondeu 8 vezes nos últimos 5 minutos (conversa de gente não chega nisso)
+  const cinco = Date.now() - 5 * 60000;
+  if (hist.filter((m) => m.direcao === "saida" && m.autor === "ia" && Date.parse(m.criado_em) >= cinco).length >= 8) return { acao: "bloqueia", motivo: "a IA já respondeu 8 vezes em 5 minutos" };
+  // 3) cara de menu ou saudação automática
+  if (ROBO_MENU.test(roboNorm(texto)) || /[0-9]\uFE0F?\u20E3/.test(texto)) return { acao: "ignora", motivo: "mensagem automática" };
+  return { acao: "responde" };
+}
+
 app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
   const numero = normTel(req.body.numero);
   const texto = txt(req.body.texto, 4000) || "";
@@ -524,13 +547,21 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
   if (["fila", "sem_resposta", "sem_whatsapp", "em_contato"].includes(lead.etapa)) patch.etapa = "em_contato";
   const base = await sbUm(`/prospec_base_clientes?numero=eq.${numero}&select=Status`);
   const pausada = !!(base && base.Status === "DESATIVO");
-  const responder = !!(cfg && cfg.ia_ligada) && !pausada;
+  const trava = cfg && cfg.ia_ligada && !pausada && texto ? await travaRobo(lead, texto) : { acao: "responde" };
+  const responder = !!(cfg && cfg.ia_ligada) && !pausada && trava.acao === "responde";
   // respondeu: para os toques. Se a conversa morrer (ex.: "vou passar pro dono" e some), a retomada volta a chamar
   patch.retomadas = 0;
-  patch.proximo_envio = responder && ["em_contato", "quente"].includes(patch.etapa || lead.etapa) ? emSeg(diasRetomada(cfg) * 86400) : null;
-  if (!responder && !lead.precisa_voce) Object.assign(patch, { precisa_voce: true, motivo: pausada ? "Respondeu (IA pausada nesta conversa)" : "Respondeu e a IA está desligada" });
+  patch.proximo_envio = (responder || trava.acao === "ignora") && ["em_contato", "quente"].includes(patch.etapa || lead.etapa) ? emSeg(diasRetomada(cfg) * 86400) : null;
+  if (trava.acao === "bloqueia") {
+    await statusIA(numero, "DESATIVO"); // mesma pausa do "humano assume": a IA para de responder esse número
+    Object.assign(patch, { precisa_voce: true, motivo: `Possível robô do outro lado (${trava.motivo}). IA pausada: assuma ou reative` });
+  } else if (!responder && trava.acao !== "ignora" && !lead.precisa_voce) Object.assign(patch, { precisa_voce: true, motivo: pausada ? "Respondeu (IA pausada nesta conversa)" : "Respondeu e a IA está desligada" });
   lead = await atualizaLead(lead, patch);
   if (texto) await registra(lead.id, "entrada", "cliente", texto);
+  if (trava.acao === "bloqueia") {
+    await registra(lead.id, "evento", "sistema", `🤖 Trava anti-robô: ${trava.motivo}. IA pausada nesta conversa`);
+    avisar(`🤖 *Possível robô do outro lado:* ${lead.nome}\n${trava.motivo}. A IA parou de responder esse número.\nhttps://wa.me/55${lead.numero_wa || lead.telefone}`).catch(() => {});
+  }
 
   const enviados = ((await sb("GET", `/prospec_mensagens?lead_id=eq.${lead.id}&autor=eq.disparo&erro=is.null&select=texto,criado_em&order=criado_em.desc&limit=4`)) || []).reverse();
   const data = (d) => new Date(d).toLocaleString("pt-BR", { timeZone: FUSO, weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -551,7 +582,7 @@ app.post("/api/n8n/contexto", n8n, rota(async (req, res) => {
     E.AGENDA_LINK ? `Link para marcar a reunião de 15 minutos (mande quando a pessoa topar a avaliação): ${E.AGENDA_LINK}` : null,
     `Agora: ${data(new Date())}`,
   ].filter(Boolean);
-  res.json({ responder, lead_id: lead.id, etapa: lead.etapa, nome: lead.nome, contexto: linhas.join("\n") });
+  res.json({ responder, robo: trava.acao, lead_id: lead.id, etapa: lead.etapa, nome: lead.nome, contexto: linhas.join("\n") });
 }));
 
 // 2) Registra a resposta da IA (autor "ia") ou o que você mandou pelo celular (autor "voce")
